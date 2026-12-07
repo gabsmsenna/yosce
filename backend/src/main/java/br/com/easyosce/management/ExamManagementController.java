@@ -60,6 +60,6 @@ class ExamManagementController {
 
     @PutMapping("/exams/{id}/opening")
     ExamManagement.Exam open(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant, @PathVariable long id) {
-        return access.coordinate(jwt, tenant, () -> management.open(tenant, id));
+        return access.coordinate(jwt, tenant, actor -> management.open(tenant, id, actor));
     }
 }

@@ -5,6 +5,7 @@ import java.security.SecureRandom;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -153,7 +154,7 @@ class ExamManagement {
         return new Station(station, examId, title, input.checklistId(), weight, examiners.size(), students.size());
     }
 
-    Exam open(long tenant, long id) {
+    Exam open(long tenant, long id, UUID actor) {
         Exam exam = examForUpdate(tenant, id);
         if ("OPEN".equals(exam.status())) return exam;
         requirePreparation(exam);
@@ -169,8 +170,13 @@ class ExamManagement {
                 or not exists(select 1 from station_student a where (a.tenant_id, a.station_id) = (s.tenant_id, s.id))
             ))
             """, tenant, id)) throw invalid("Cada estação precisa de um avaliador ativo e um estudante elegível.");
-        return db.sql("update exam set status = 'OPEN' where tenant_id = ? and id = ? returning id, title, status")
+        Exam opened = db.sql("update exam set status = 'OPEN' where tenant_id = ? and id = ? returning id, title, status")
             .params(tenant, id).query(Exam.class).single();
+        db.sql("""
+            insert into audit_log (tenant_id, event_type, actor_account_id, exam_id, details)
+            values (?, 'EXAM_OPENED', ?, ?, '{}'::jsonb)
+            """).params(tenant, actor, id).update();
+        return opened;
     }
 
     private Draft draftForUpdate(long tenant, long id) {

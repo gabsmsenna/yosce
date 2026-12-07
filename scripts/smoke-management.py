@@ -62,6 +62,7 @@ def main():
         version_id = published["publishedVersionId"] if published else 0
         sql(f"""
             begin;
+            delete from audit_log where tenant_id = 1 and exam_id = {exam_id};
             delete from assessment_answer where tenant_id = 1 and station_id = {station_id};
             delete from assessment where tenant_id = 1 and station_id = {station_id};
             delete from station_student where tenant_id = 1 and station_id = {station_id};

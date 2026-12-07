@@ -946,6 +946,232 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /institutions/{tenant}/management/exams/{id}/results:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: Consultar painel de reconciliação e consolidação da prova
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Estado consolidado de estações, estudantes e publicações
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamResultsView'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou prova indisponível
+  /institutions/{tenant}/management/exams/{id}/closing:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Encerrar a prova preservando rascunhos existentes
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Prova encerrada com resumo de reconciliação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloseResult'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou prova indisponível
+        '409':
+          description: Prova em preparação ou já publicada
+  /institutions/{tenant}/management/exams/{id}/stations/{station}/students/{student}/occurrence:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    put:
+      summary: Registrar ausência ou cancelamento sem converter em zero
+      security:
+      - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OccurrenceInput'
+      responses:
+        '200':
+          description: Painel de reconciliação atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamResultsView'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Recurso indisponível
+        '409':
+          description: Avaliação já finalizada ou prova incompatível
+        '422':
+          description: Ocorrência ou motivo inválido
+  /institutions/{tenant}/management/exams/{id}/stations/{station}/students/{student}/assessment:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    get:
+      summary: Consultar avaliação finalizada e histórico de retificações
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Detalhes da avaliação finalizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssessmentDetail'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Avaliação indisponível
+  /institutions/{tenant}/management/exams/{id}/stations/{station}/students/{student}/rectifications:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    post:
+      summary: Retificar avaliação finalizada com motivo obrigatório
+      security:
+      - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RectificationInput'
+      responses:
+        '200':
+          description: Avaliação retificada e histórico atualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssessmentDetail'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Avaliação indisponível
+        '409':
+          description: Prova ainda aberta ou avaliação não finalizada
+        '422':
+          description: Respostas ou motivo inválidos
+  /institutions/{tenant}/management/exams/{id}/publications:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    post:
+      summary: Publicar ou republicar resultados consolidados da prova
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Resultados publicados com nova versão registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamResultsView'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Prova indisponível
+        '409':
+          description: Prova ainda não encerrada
+  /institutions/{tenant}/management/exams/{id}/results.csv:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: Exportar resultados consolidados em CSV protegido contra fórmulas
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Arquivo CSV UTF-8
+          content:
+            text/csv:
+              schema:
+                type: string
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Prova indisponível
+        '409':
+          description: Prova ainda não encerrada
+  /institutions/{tenant}/management/audit-log:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: examId
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: Consultar trilha de auditoria da instituição
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Eventos auditados em ordem cronológica decrescente
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditEvent'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição indisponível
 components:
   securitySchemes:
     demo:
@@ -1002,6 +1228,7 @@ components:
           - PREPARATION
           - OPEN
           - CLOSED
+          - PUBLISHED
         checklistId:
           type: integer
           minimum: 1
@@ -1091,6 +1318,71 @@ components:
         revision:
           type: integer
           minimum: 0
+    ReconciliationCounts:
+      type: object
+      required: [expected, finalized, drafts, pending, absent, cancelled]
+      properties:
+        expected: { type: integer, minimum: 0 }
+        finalized: { type: integer, minimum: 0 }
+        drafts: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        absent: { type: integer, minimum: 0 }
+        cancelled: { type: integer, minimum: 0 }
+    CloseResult:
+      type: object
+      required: [exam, counts]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+    OccurrenceInput:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind: { enum: [ABSENT, CANCELLED] }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    RectificationInput:
+      type: object
+      required: [answers, reason]
+      properties:
+        answers:
+          type: object
+          additionalProperties: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    ExamResultsView:
+      type: object
+      required: [exam, counts, stations, students, publications, needsRepublication]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+        stations: { type: array, items: { type: object } }
+        students: { type: array, items: { type: object } }
+        publications: { type: array, items: { type: object } }
+        needsRepublication: { type: boolean }
+    AssessmentDetail:
+      type: object
+      required: [examId, examStatus, stationId, studentId, score, criteria, answers, rectifications]
+      properties:
+        examId: { type: integer }
+        examStatus: { type: string }
+        stationId: { type: integer }
+        studentId: { type: integer }
+        score: { type: number }
+        criteria: { type: array, items: { type: object } }
+        answers: { type: object, additionalProperties: { type: integer } }
+        rectifications: { type: array, items: { type: object } }
+    AuditEvent:
+      type: object
+      required: [id, eventType, actorAccountId, actorEmail, details, occurredAt]
+      properties:
+        id: { type: integer }
+        eventType: { type: string }
+        actorAccountId: { type: string, format: uuid }
+        actorEmail: { type: string }
+        examId: { type: integer, nullable: true }
+        stationId: { type: integer, nullable: true }
+        studentId: { type: integer, nullable: true }
+        details: { type: object }
+        occurredAt: { type: string, format: date-time }
     Answer:
       type: object
       required:
@@ -1369,6 +1661,7 @@ components:
           - PREPARATION
           - OPEN
           - CLOSED
+          - PUBLISHED
     StationInput:
       type: object
       required:
@@ -1495,6 +1788,71 @@ components:
         revision:
           type: integer
           minimum: 0
+    ReconciliationCounts:
+      type: object
+      required: [expected, finalized, drafts, pending, absent, cancelled]
+      properties:
+        expected: { type: integer, minimum: 0 }
+        finalized: { type: integer, minimum: 0 }
+        drafts: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        absent: { type: integer, minimum: 0 }
+        cancelled: { type: integer, minimum: 0 }
+    CloseResult:
+      type: object
+      required: [exam, counts]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+    OccurrenceInput:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind: { enum: [ABSENT, CANCELLED] }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    RectificationInput:
+      type: object
+      required: [answers, reason]
+      properties:
+        answers:
+          type: object
+          additionalProperties: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    ExamResultsView:
+      type: object
+      required: [exam, counts, stations, students, publications, needsRepublication]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+        stations: { type: array, items: { type: object } }
+        students: { type: array, items: { type: object } }
+        publications: { type: array, items: { type: object } }
+        needsRepublication: { type: boolean }
+    AssessmentDetail:
+      type: object
+      required: [examId, examStatus, stationId, studentId, score, criteria, answers, rectifications]
+      properties:
+        examId: { type: integer }
+        examStatus: { type: string }
+        stationId: { type: integer }
+        studentId: { type: integer }
+        score: { type: number }
+        criteria: { type: array, items: { type: object } }
+        answers: { type: object, additionalProperties: { type: integer } }
+        rectifications: { type: array, items: { type: object } }
+    AuditEvent:
+      type: object
+      required: [id, eventType, actorAccountId, actorEmail, details, occurredAt]
+      properties:
+        id: { type: integer }
+        eventType: { type: string }
+        actorAccountId: { type: string, format: uuid }
+        actorEmail: { type: string }
+        examId: { type: integer, nullable: true }
+        stationId: { type: integer, nullable: true }
+        studentId: { type: integer, nullable: true }
+        details: { type: object }
+        occurredAt: { type: string, format: date-time }
     FinalizationInput:
       type: object
       required:
@@ -1503,6 +1861,71 @@ components:
         revision:
           type: integer
           minimum: 0
+    ReconciliationCounts:
+      type: object
+      required: [expected, finalized, drafts, pending, absent, cancelled]
+      properties:
+        expected: { type: integer, minimum: 0 }
+        finalized: { type: integer, minimum: 0 }
+        drafts: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        absent: { type: integer, minimum: 0 }
+        cancelled: { type: integer, minimum: 0 }
+    CloseResult:
+      type: object
+      required: [exam, counts]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+    OccurrenceInput:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind: { enum: [ABSENT, CANCELLED] }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    RectificationInput:
+      type: object
+      required: [answers, reason]
+      properties:
+        answers:
+          type: object
+          additionalProperties: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    ExamResultsView:
+      type: object
+      required: [exam, counts, stations, students, publications, needsRepublication]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+        stations: { type: array, items: { type: object } }
+        students: { type: array, items: { type: object } }
+        publications: { type: array, items: { type: object } }
+        needsRepublication: { type: boolean }
+    AssessmentDetail:
+      type: object
+      required: [examId, examStatus, stationId, studentId, score, criteria, answers, rectifications]
+      properties:
+        examId: { type: integer }
+        examStatus: { type: string }
+        stationId: { type: integer }
+        studentId: { type: integer }
+        score: { type: number }
+        criteria: { type: array, items: { type: object } }
+        answers: { type: object, additionalProperties: { type: integer } }
+        rectifications: { type: array, items: { type: object } }
+    AuditEvent:
+      type: object
+      required: [id, eventType, actorAccountId, actorEmail, details, occurredAt]
+      properties:
+        id: { type: integer }
+        eventType: { type: string }
+        actorAccountId: { type: string, format: uuid }
+        actorEmail: { type: string }
+        examId: { type: integer, nullable: true }
+        stationId: { type: integer, nullable: true }
+        studentId: { type: integer, nullable: true }
+        details: { type: object }
+        occurredAt: { type: string, format: date-time }
     RevisionedAnswer:
       type: object
       required:
@@ -1514,3 +1937,68 @@ components:
         revision:
           type: integer
           minimum: 0
+    ReconciliationCounts:
+      type: object
+      required: [expected, finalized, drafts, pending, absent, cancelled]
+      properties:
+        expected: { type: integer, minimum: 0 }
+        finalized: { type: integer, minimum: 0 }
+        drafts: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        absent: { type: integer, minimum: 0 }
+        cancelled: { type: integer, minimum: 0 }
+    CloseResult:
+      type: object
+      required: [exam, counts]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+    OccurrenceInput:
+      type: object
+      required: [kind, reason]
+      properties:
+        kind: { enum: [ABSENT, CANCELLED] }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    RectificationInput:
+      type: object
+      required: [answers, reason]
+      properties:
+        answers:
+          type: object
+          additionalProperties: { type: integer, minimum: 1 }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    ExamResultsView:
+      type: object
+      required: [exam, counts, stations, students, publications, needsRepublication]
+      properties:
+        exam: { $ref: '#/components/schemas/ManagedExam' }
+        counts: { $ref: '#/components/schemas/ReconciliationCounts' }
+        stations: { type: array, items: { type: object } }
+        students: { type: array, items: { type: object } }
+        publications: { type: array, items: { type: object } }
+        needsRepublication: { type: boolean }
+    AssessmentDetail:
+      type: object
+      required: [examId, examStatus, stationId, studentId, score, criteria, answers, rectifications]
+      properties:
+        examId: { type: integer }
+        examStatus: { type: string }
+        stationId: { type: integer }
+        studentId: { type: integer }
+        score: { type: number }
+        criteria: { type: array, items: { type: object } }
+        answers: { type: object, additionalProperties: { type: integer } }
+        rectifications: { type: array, items: { type: object } }
+    AuditEvent:
+      type: object
+      required: [id, eventType, actorAccountId, actorEmail, details, occurredAt]
+      properties:
+        id: { type: integer }
+        eventType: { type: string }
+        actorAccountId: { type: string, format: uuid }
+        actorEmail: { type: string }
+        examId: { type: integer, nullable: true }
+        stationId: { type: integer, nullable: true }
+        studentId: { type: integer, nullable: true }
+        details: { type: object }
+        occurredAt: { type: string, format: date-time }

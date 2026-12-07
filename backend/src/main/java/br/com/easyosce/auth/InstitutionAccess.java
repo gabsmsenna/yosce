@@ -2,6 +2,7 @@ package br.com.easyosce.auth;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.LongFunction;
 import java.util.function.Supplier;
 import org.springframework.context.annotation.Profile;
@@ -47,6 +48,11 @@ public class InstitutionAccess {
 
     @Transactional
     public <T> T coordinate(Jwt jwt, long tenant, Supplier<T> work) {
+        return coordinate(jwt, tenant, ignored -> work.get());
+    }
+
+    @Transactional
+    public <T> T coordinate(Jwt jwt, long tenant, Function<UUID, T> work) {
         UUID account = requireSession(jwt);
         boolean allowed = db.sql("""
             select exists(select 1 from coordinator_membership where account_id = ? and tenant_id = ? and active)
@@ -54,7 +60,7 @@ public class InstitutionAccess {
         if (!allowed) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Instituição indisponível.");
         applyTenant(tenant);
         db.sql("select set_config('osce.coordinator', 'true', true)").query(String.class).single();
-        return work.get();
+        return work.apply(account);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

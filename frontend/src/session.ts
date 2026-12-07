@@ -113,7 +113,7 @@ export function logout() {
   })
 }
 
-export async function signedRequest<T>(path: string, method = 'GET', payload?: object, expectedAccount?: string): Promise<T> {
+async function signedResponse(path: string, method = 'GET', payload?: object, expectedAccount?: string): Promise<Response> {
   if ((signedOut || preference(localSignOut))) {
     throw new HttpError(401, 'Entre novamente para continuar.')
   }
@@ -121,6 +121,15 @@ export async function signedRequest<T>(path: string, method = 'GET', payload?: o
   if (expectedAccount && access?.accountId !== expectedAccount) {
     throw new HttpError(401, 'Entre com a conta que iniciou esta avaliação.')
   }
-  const response = await apiFetch(path, method, { Authorization: 'Bearer ' + access?.accessToken }, payload)
+  return apiFetch(path, method, { Authorization: 'Bearer ' + access?.accessToken }, payload)
+}
+
+export async function signedRequest<T>(path: string, method = 'GET', payload?: object, expectedAccount?: string): Promise<T> {
+  const response = await signedResponse(path, method, payload, expectedAccount)
   return response.json() as Promise<T>
+}
+
+export async function signedText(path: string): Promise<string> {
+  const response = await signedResponse(path, 'GET')
+  return response.text()
 }

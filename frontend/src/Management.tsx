@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react'
 import { HttpError, signedRequest } from './session'
+import ExamResults from './ExamResults'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -34,7 +35,7 @@ type Option = { label: string; points: number | '' }
 type Criterion = { label: string; options: Option[] }
 type Draft = { id: number; title: string; criteria: Criterion[]; publishedVersionId: number | null }
 type Version = { id: number; title: string; version: number }
-type Exam = { id: number; title: string; status: 'PREPARATION' | 'OPEN' | 'CLOSED' }
+type Exam = { id: number; title: string; status: 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED' }
 type Station = {
   id: number
   examId: number
@@ -55,11 +56,17 @@ type Overview = {
 type Tab = 'Estudantes' | 'Checklists' | 'Provas'
 type Save = <T>(path: string, method: 'POST' | 'PUT', body?: object) => Promise<T>
 
-const examStatus = { PREPARATION: 'Em preparação', OPEN: 'Aberta', CLOSED: 'Encerrada' } as const
+const examStatus = {
+  PREPARATION: 'Em preparação',
+  OPEN: 'Aberta',
+  CLOSED: 'Encerrada',
+  PUBLISHED: 'Publicada',
+} as const
 const examBadgeVariant = {
   PREPARATION: 'warning',
   OPEN: 'success',
   CLOSED: 'secondary',
+  PUBLISHED: 'success',
 } as const
 
 const blankCriterion = (): Criterion => ({
@@ -244,10 +251,12 @@ export default function Management({
 
               <TabsContent value="Provas">
                 <Exams
+                  tenant={tenant}
                   data={data}
                   pending={pending}
                   save={save}
                   perform={perform}
+                  onSessionEnded={onSessionEnded}
                   updateExam={exam =>
                     setData(
                       current =>
@@ -681,14 +690,18 @@ function Checklists({
 }
 
 function Exams({
+  tenant,
   data,
   pending,
   save,
   perform,
+  onSessionEnded,
   updateExam,
   addStation,
 }: Actions & {
+  tenant: number
   data: Overview
+  onSessionEnded: (message: string) => void
   updateExam: (exam: Exam) => void
   addStation: (station: Station) => void
 }) {
@@ -953,6 +966,15 @@ function Exams({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {exam && exam.status !== 'PREPARATION' && (
+        <ExamResults
+          tenant={tenant}
+          exam={exam}
+          onExamUpdated={updateExam}
+          onSessionEnded={onSessionEnded}
+        />
       )}
     </div>
   )
