@@ -1,0 +1,325 @@
+openapi: 3.1.0
+info:
+  title: Easy OSCE · Avaliação local
+  version: 0.1.0
+  description: 'Disponível com o perfil demo e dados sintéticos. Todas as rotas exigem
+    X-OSCE-Demo: 1, que seleciona a identidade fictícia fixa.'
+servers:
+- url: /api/v1
+security:
+- demo: []
+paths:
+  /stations:
+    get:
+      summary: Listar estações atribuídas
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Station'
+  /stations/{station}/eligible-student:
+    parameters:
+    - $ref: '#/components/parameters/Station'
+    - name: registration
+      in: query
+      required: true
+      schema:
+        type: string
+    get:
+      summary: Buscar estudante elegível por matrícula
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Student'
+        '400':
+          description: Requisição inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /stations/{station}/assessments/{student}:
+    parameters:
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    get:
+      summary: Consultar avaliação existente
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    put:
+      summary: Confirmar estudante e abrir ou retomar a avaliação
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /stations/{station}/assessments/{student}/answers/{position}:
+    parameters:
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    - name: position
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Salvar opção do critério
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '400':
+          description: Requisição inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Resposta inválida ou checklist incompleto
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Answer'
+  /stations/{station}/assessments/{student}/finalization:
+    parameters:
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    put:
+      summary: Finalizar ou recuperar a confirmação existente
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Resposta inválida ou checklist incompleto
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    demo:
+      type: apiKey
+      in: header
+      name: X-OSCE-Demo
+      description: Use o valor literal 1. Cabeçalho para demonstração local, sem autenticação.
+  parameters:
+    Station:
+      name: station
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    Student:
+      name: student
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+  schemas:
+    Station:
+      type: object
+      required:
+      - id
+      - title
+      - examTitle
+      - status
+      - checklistId
+      - version
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        examTitle:
+          type: string
+        status:
+          enum:
+          - PREPARATION
+          - OPEN
+          - CLOSED
+        checklistId:
+          type: integer
+          minimum: 1
+        version:
+          type: integer
+          minimum: 1
+    Student:
+      type: object
+      required:
+      - id
+      - registration
+      - name
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        registration:
+          type: string
+        name:
+          type: string
+    Option:
+      type: object
+      required:
+      - id
+      - label
+      - points
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        label:
+          type: string
+        points:
+          type: number
+    Criterion:
+      type: object
+      required:
+      - position
+      - label
+      - options
+      properties:
+        position:
+          type: integer
+          minimum: 1
+        label:
+          type: string
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/Option'
+    Assessment:
+      type: object
+      required:
+      - station
+      - student
+      - criteria
+      - answers
+      - finalizedAt
+      - score
+      properties:
+        station:
+          $ref: '#/components/schemas/Station'
+        student:
+          $ref: '#/components/schemas/Student'
+        criteria:
+          type: array
+          items:
+            $ref: '#/components/schemas/Criterion'
+        answers:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 1
+          description: Opção por posição do critério. Chave ausente indica pendência.
+        finalizedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        score:
+          type:
+          - number
+          - 'null'
+          minimum: 0
+          maximum: 10
+    Answer:
+      type: object
+      required:
+      - optionId
+      properties:
+        optionId:
+          type: integer
+          minimum: 1
+    Problem:
+      type: object
+      properties:
+        status:
+          type: integer
+        detail:
+          type: string
+        title:
+          type: string
