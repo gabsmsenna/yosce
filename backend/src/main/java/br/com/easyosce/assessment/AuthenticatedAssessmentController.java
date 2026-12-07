@@ -2,6 +2,7 @@ package br.com.easyosce.assessment;
 
 import br.com.easyosce.auth.InstitutionAccess;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -69,23 +70,34 @@ class AuthenticatedAssessmentController {
     @GetMapping(ASSESSMENT)
     AssessmentService.View read(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                  @PathVariable long station, @PathVariable long student) {
-        return access.within(jwt, tenant, examiner -> assessments.readAuthenticated(tenant, examiner, station, student));
+        return access.withinSnapshot(jwt, tenant, examiner -> assessments.readAuthenticated(tenant, examiner, station, student));
     }
 
-    record Answer(int optionId) {}
+    record Answer(int optionId, Long revision) {}
 
     @PutMapping(ASSESSMENT + "/answers/{position}")
     AssessmentService.View save(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                  @PathVariable long station, @PathVariable long student,
                                  @PathVariable int position, @RequestBody Answer answer) {
         return access.within(jwt, tenant, examiner ->
-            assessments.save(tenant, examiner, station, student, position, answer.optionId()));
+            assessments.save(tenant, examiner, station, student, position, answer.optionId(), answer.revision()));
     }
+
+    @PutMapping(ASSESSMENT + "/draft-operations/{operation}")
+    AssessmentService.Acknowledgement sync(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                           @PathVariable long station, @PathVariable long student,
+                                           @PathVariable UUID operation, @RequestBody AssessmentService.DraftChange change) {
+        return access.within(jwt, tenant, examiner -> assessments.sync(tenant, examiner, station, student, operation, change));
+    }
+
+    record Finalization(Long revision) {}
 
     @PutMapping(ASSESSMENT + "/finalization")
     AssessmentService.View finish(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
-                                   @PathVariable long station, @PathVariable long student) {
-        return access.within(jwt, tenant, examiner -> assessments.finish(tenant, examiner, station, student));
+                                   @PathVariable long station, @PathVariable long student,
+                                   @RequestBody(required = false) Finalization finalization) {
+        Long revision = finalization == null ? null : finalization.revision();
+        return access.within(jwt, tenant, examiner -> assessments.finish(tenant, examiner, station, student, revision));
     }
 
     private AssessmentService.Student identify(long tenant, long examiner, long station, Identification identification) {

@@ -1,16 +1,30 @@
 import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
-export default defineConfig(({ mode, command }) => ({
-  plugins: [tailwindcss()],
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
+function assessmentOffline() {
+  return {
+    name: 'easy-osce-offline',
+    apply: 'build',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const files = ['/index.html', ...Object.keys(bundle).filter(name => name.startsWith('assets/')).map(name => '/' + name)]
+        const template = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8')
+        const version = createHash('sha256').update(files.join(',')).update(template).digest('hex').slice(0, 16)
+        const worker = template
+          .replace('__CACHE_NAME__', 'easy-osce-shell-' + version)
+          .replace('/* __PRECACHE__ */ []', JSON.stringify(files))
+        this.emitFile({ type: 'asset', fileName: 'service-worker.js', source: worker })
+      },
     },
-  },
-  server: {
+  }
+}
+
+export default defineConfig(({ mode, command }) => {
+  const server = {
     host: '127.0.0.1',
     strictPort: true,
     https: mode === 'authenticated' && command === 'serve' ? {
@@ -18,5 +32,13 @@ export default defineConfig(({ mode, command }) => ({
       cert: readFileSync(new URL('../.local/localhost.crt', import.meta.url)),
     } : undefined,
     proxy: { '/api': 'http://127.0.0.1:8080' },
-  },
-}))
+  }
+  return {
+    plugins: [tailwindcss(), mode === 'authenticated' && assessmentOffline()],
+    resolve: {
+      alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    },
+    server,
+    preview: server,
+  }
+})

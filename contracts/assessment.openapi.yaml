@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Easy OSCE · Avaliação de estação
-  version: 0.3.0
+  version: 0.4.0
   description: O perfil authenticated oferece avaliação e gestão por instituição,
     conforme o vínculo da conta. O perfil demo preserva o fluxo local da primeira
     fatia.
@@ -365,7 +365,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Answer'
+              $ref: '#/components/schemas/RevisionedAnswer'
       security:
       - bearer: []
   /institutions/{tenant}/stations/{station}/assessments/{student}/finalization:
@@ -404,6 +404,14 @@ paths:
           description: Sessão inválida ou expirada
       security:
       - bearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinalizationInput'
+      description: Clientes com sincronização enviam a revisão confirmada. A ausência
+        do corpo é aceita para clientes anteriores.
   /auth/login:
     post:
       summary: Autenticar por e-mail e senha
@@ -887,6 +895,57 @@ paths:
           description: Prova não aberta
         '401':
           description: Sessão inválida ou expirada
+  /institutions/{tenant}/stations/{station}/assessments/{student}/draft-operations/{operation}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    - name: operation
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    put:
+      summary: Aplicar ou confirmar novamente uma operação do rascunho
+      description: A revisão confirmada é a da operação original. Repetições com os
+        mesmos dados não criam nova alteração.
+      security:
+      - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftChange'
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftAcknowledgement'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Avaliação ou estação indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Revisão divergente, alteração incompatível com o estado da
+            prova ou ID reaproveitado com outros dados
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Opção ou revisão inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 components:
   securitySchemes:
     demo:
@@ -1002,6 +1061,7 @@ components:
       - answers
       - finalizedAt
       - score
+      - revision
       properties:
         station:
           $ref: '#/components/schemas/Station'
@@ -1028,6 +1088,9 @@ components:
           - 'null'
           minimum: 0
           maximum: 10
+        revision:
+          type: integer
+          minimum: 0
     Answer:
       type: object
       required:
@@ -1408,3 +1471,46 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ManagedStation'
+    DraftChange:
+      type: object
+      required:
+      - baseRevision
+      - position
+      - optionId
+      properties:
+        baseRevision:
+          type: integer
+          minimum: 0
+        position:
+          type: integer
+          minimum: 1
+        optionId:
+          type: integer
+          minimum: 1
+    DraftAcknowledgement:
+      type: object
+      required:
+      - revision
+      properties:
+        revision:
+          type: integer
+          minimum: 0
+    FinalizationInput:
+      type: object
+      required:
+      - revision
+      properties:
+        revision:
+          type: integer
+          minimum: 0
+    RevisionedAnswer:
+      type: object
+      required:
+      - optionId
+      properties:
+        optionId:
+          type: integer
+          minimum: 1
+        revision:
+          type: integer
+          minimum: 0

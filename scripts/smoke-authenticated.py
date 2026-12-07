@@ -153,13 +153,24 @@ def check_assessment():
         client.request(path, expected=404)
         assert client.request(path, "PUT")[0]["student"]["id"] == temp_id
         client.request(path, "PUT", {"code": code})
+        operation = {"baseRevision": 0, "position": 1, "optionId": 1}
+        first_operation = path + "/draft-operations/" + str(uuid.uuid4())
+        second_operation = path + "/draft-operations/" + str(uuid.uuid4())
+        assert client.request(first_operation, "PUT", operation)[0] == {"revision": 1}
+        assert client.request(first_operation, "PUT", operation)[0] == {"revision": 1}
+        client.request(first_operation, "PUT", {**operation, "optionId": 2}, expected=409)
+        client.request(second_operation, "PUT", {**operation, "position": 2}, expected=409)
         client.request(path + "/answers/1", "PUT", {"optionId": 1})
         client.session("refresh")
         assert client.request(path)[0]["answers"] == {"1": 1}
         client.request(path + "/finalization", "PUT", expected=422)
         client.request(path + "/answers/2", "PUT", {"optionId": 2})
         client.request(path + "/answers/3", "PUT", {"optionId": 3})
-        assert client.request(path + "/finalization", "PUT")[0]["score"] == 5
+        client.request(path + "/finalization", "PUT", {"revision": 0}, expected=409)
+        current = client.request(path)[0]["revision"]
+        final = client.request(path + "/finalization", "PUT", {"revision": current})[0]
+        assert final["score"] == 5 and final == client.request(
+            path + "/finalization", "PUT", {"revision": current})[0]
         client.request(path + "/answers/1", "PUT", {"optionId": 3}, expected=409)
         client.request(f"/institutions/2/stations/2/assessments/{temp_id}", expected=404)
         client.request(f"/institutions/2/stations/2/assessments/{temp_id}/answers/1",

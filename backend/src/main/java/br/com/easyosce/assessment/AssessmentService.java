@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,11 +29,14 @@ public class AssessmentService {
     record Student(long id, String registration, String name) {}
     record Option(int id, String label, BigDecimal points) {}
     record Criterion(int position, String label, List<Option> options) {}
-    record Submission(Long examinerId, OffsetDateTime finalizedAt, BigDecimal score) {}
+    record Submission(Long examinerId, OffsetDateTime finalizedAt, BigDecimal score, long revision) {}
+    record DraftChange(Long baseRevision, int position, int optionId) {}
+    record AppliedChange(long baseRevision, int position, int optionId, long appliedRevision) {}
+    record Acknowledgement(long revision) {}
     record FinalizedSummary(long stationId, long studentId, String stationTitle, String examTitle,
                             OffsetDateTime finalizedAt) {}
     record View(Station station, Student student, List<Criterion> criteria, Map<Integer, Integer> answers,
-                OffsetDateTime finalizedAt, BigDecimal score) {}
+                OffsetDateTime finalizedAt, BigDecimal score, long revision) {}
 
     List<Station> stations(long tenant, long examiner) {
         return db.sql(STATION_DETAILS + """
@@ -114,9 +118,10 @@ public class AssessmentService {
             insert into assessment (tenant_id, station_id, student_id, examiner_id, checklist_id)
             values (?, ?, ?, ?, ?) on conflict (tenant_id, station_id, student_id) do nothing
             """).params(tenant, stationId, studentId, examiner, station.checklistId()).update();
-        return sharedFinalized
-            ? readAuthenticated(tenant, examiner, stationId, studentId)
-            : view(tenant, station, studentId, submission(tenant, examiner, stationId, studentId, false));
+        Optional<Submission> owned = findSubmission(tenant, examiner, stationId, studentId, true);
+        if (owned.isPresent()) return view(tenant, station, studentId, owned.get());
+        if (sharedFinalized) return readAuthenticated(tenant, examiner, stationId, studentId);
+        throw AssessmentFailure.missing("Avaliação não encontrada.");
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
@@ -127,7 +132,7 @@ public class AssessmentService {
 
     View readAuthenticated(long tenant, long examiner, long stationId, long studentId) {
         Optional<Submission> finalized = db.sql("""
-            select examiner_id, finalized_at, score from assessment
+            select examiner_id, finalized_at, score, revision from assessment
             where tenant_id = ? and station_id = ? and student_id = ? and finalized_at is not null
             """).params(tenant, stationId, studentId).query(Submission.class).optional();
         if (finalized.isEmpty()) return read(tenant, examiner, stationId, studentId);
@@ -139,10 +144,55 @@ public class AssessmentService {
 
     @Transactional
     public View save(long tenant, long examiner, long stationId, long studentId, int position, int option) {
+        return save(tenant, examiner, stationId, studentId, position, option, null);
+    }
+
+    @Transactional
+    public View save(long tenant, long examiner, long stationId, long studentId, int position, int option, Long revision) {
         Station station = station(tenant, examiner, stationId);
         requireOpen(station);
         Submission submission = submission(tenant, examiner, stationId, studentId, true);
         requireDraft(submission);
+        requireRevision(submission, revision);
+        Submission saved = writeAnswer(tenant, station, studentId, position, option);
+        return view(tenant, station, studentId, saved);
+    }
+
+    @Transactional
+    public Acknowledgement sync(long tenant, long examiner, long stationId, long studentId,
+                                UUID operationId, DraftChange change) {
+        if (change.baseRevision() == null || change.baseRevision() < 0) {
+            throw AssessmentFailure.invalid("Revisão de base inválida.");
+        }
+        Station station = station(tenant, examiner, stationId);
+        Submission current = submission(tenant, examiner, stationId, studentId, true);
+        Optional<AppliedChange> existing = db.sql("""
+            select base_revision, position, option_id, applied_revision from assessment_draft_operation
+            where tenant_id = ? and station_id = ? and student_id = ? and operation_id = ?
+            """).params(tenant, stationId, studentId, operationId).query(AppliedChange.class).optional();
+        if (existing.isPresent()) {
+            AppliedChange applied = existing.get();
+            if (applied.baseRevision() != change.baseRevision() || applied.position() != change.position()
+                || applied.optionId() != change.optionId()) {
+                throw AssessmentFailure.conflict("Essa operação já foi usada com outra resposta.");
+            }
+            return new Acknowledgement(applied.appliedRevision());
+        }
+        requireOpen(station);
+        requireDraft(current);
+        requireRevision(current, change.baseRevision());
+        Submission saved = writeAnswer(tenant, station, studentId, change.position(), change.optionId());
+        db.sql("""
+            insert into assessment_draft_operation
+                (tenant_id, station_id, student_id, operation_id, base_revision, position, option_id, applied_revision)
+            values (?, ?, ?, ?, ?, ?, ?, ?)
+            """).params(tenant, stationId, studentId, operationId, change.baseRevision(), change.position(),
+                change.optionId(), saved.revision()).update();
+        return new Acknowledgement(saved.revision());
+    }
+
+    private Submission writeAnswer(long tenant, Station station, long studentId, int position, int option) {
+        long stationId = station.id();
         boolean valid = db.sql("""
             select exists(select 1 from criterion_option
             where tenant_id = ? and checklist_id = ? and position = ? and option_id = ?)
@@ -156,13 +206,22 @@ public class AssessmentService {
             on conflict (tenant_id, station_id, student_id, position)
             do update set option_id = excluded.option_id
             """).params(tenant, stationId, studentId, station.checklistId(), position, option).update();
-        return view(tenant, station, studentId, submission);
+        return db.sql("""
+            update assessment set revision = revision + 1 where tenant_id = ? and station_id = ? and student_id = ?
+            returning examiner_id, finalized_at, score, revision
+            """).params(tenant, stationId, studentId).query(Submission.class).single();
     }
 
     @Transactional
     public View finish(long tenant, long examiner, long stationId, long studentId) {
+        return finish(tenant, examiner, stationId, studentId, null);
+    }
+
+    @Transactional
+    public View finish(long tenant, long examiner, long stationId, long studentId, Long revision) {
         Station station = station(tenant, examiner, stationId);
         Submission before = submission(tenant, examiner, stationId, studentId, true);
+        requireRevision(before, revision);
         if (before.finalizedAt() != null) {
             return view(tenant, station, studentId, before);
         }
@@ -172,9 +231,9 @@ public class AssessmentService {
         Submission finalRecord = db.sql("""
             update assessment set score = ?, finalized_at = current_timestamp
             where tenant_id = ? and station_id = ? and student_id = ?
-            returning examiner_id, finalized_at, score
+            returning examiner_id, finalized_at, score, revision
             """).params(score, tenant, stationId, studentId).query(Submission.class).single();
-        return new View(station, draft.student(), draft.criteria(), draft.answers(), finalRecord.finalizedAt(), score);
+        return new View(station, draft.student(), draft.criteria(), draft.answers(), finalRecord.finalizedAt(), score, finalRecord.revision());
     }
 
     private Station station(long tenant, long examiner, long id) {
@@ -192,13 +251,17 @@ public class AssessmentService {
     }
 
     private Submission submission(long tenant, long examiner, long station, long student, boolean lock) {
+        return findSubmission(tenant, examiner, station, student, lock)
+            .orElseThrow(() -> AssessmentFailure.missing("Avaliação não encontrada."));
+    }
+
+    private Optional<Submission> findSubmission(long tenant, long examiner, long station, long student, boolean lock) {
         String query = """
-            select examiner_id, finalized_at, score from assessment
+            select examiner_id, finalized_at, score, revision from assessment
             where tenant_id = ? and station_id = ? and student_id = ? and examiner_id = ?
             """;
         return db.sql(lock ? query + " for update" : query)
-            .params(tenant, station, student, examiner).query(Submission.class).optional()
-            .orElseThrow(() -> AssessmentFailure.missing("Avaliação não encontrada."));
+            .params(tenant, station, student, examiner).query(Submission.class).optional();
     }
 
     private View view(long tenant, Station station, long studentId, Submission submission) {
@@ -220,12 +283,18 @@ public class AssessmentService {
                 Map.entry(rs.getInt("position"), rs.getInt("option_id"))).list()
             .forEach(answer -> answers.put(answer.getKey(), answer.getValue()));
         return new View(station, student(tenant, station.id(), studentId), withOptions, answers,
-            submission.finalizedAt(), submission.score());
+            submission.finalizedAt(), submission.score(), submission.revision());
     }
 
     private static void requireOpen(Station station) {
         if (!station.status().equals("OPEN")) {
             throw AssessmentFailure.conflict("A prova não está aberta.");
+        }
+    }
+
+    private static void requireRevision(Submission submission, Long revision) {
+        if (revision != null && revision != submission.revision()) {
+            throw AssessmentFailure.conflict("O rascunho mudou em outro dispositivo. Confira as respostas antes de continuar.");
         }
     }
 

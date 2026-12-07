@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -56,8 +57,17 @@ public class InstitutionAccess {
         return work.get();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public <T> T withinSnapshot(Jwt jwt, long tenant, LongFunction<T> work) {
+        return withEvaluator(jwt, tenant, work);
+    }
+
     @Transactional
     public <T> T within(Jwt jwt, long tenant, LongFunction<T> work) {
+        return withEvaluator(jwt, tenant, work);
+    }
+
+    private <T> T withEvaluator(Jwt jwt, long tenant, LongFunction<T> work) {
         UUID account = requireSession(jwt);
         long examiner = db.sql("""
             select examiner_id from evaluator_membership where account_id = ? and tenant_id = ? and active

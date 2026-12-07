@@ -8,6 +8,7 @@
 | [Primeira fatia do backlog](docs/backlog-primeira-fatia.md) | Jornada inicial, itens ordenados, aceite e limites para demonstração. | Demonstração local aprovada |
 | [Segunda fatia do backlog](docs/backlog-segunda-fatia.md) | Login do avaliador, identificação por código e isolamento institucional. | Implementada para demonstração local |
 | [Terceira fatia do backlog](docs/backlog-terceira-fatia.md) | Cadastro, checklist publicado e abertura de prova pela coordenação. | Implementada para demonstração local |
+| [Quarta fatia do backlog](docs/backlog-quarta-fatia.md) | Rascunho offline, sincronização e proteção contra conflito. | Implementada para demonstração local |
 
 A pasta [assets/docs](assets/docs) preserva o [PRD em Word](assets/docs/PRD_MVP_OSCE_v0.1.docx), a [especificação em Word](assets/docs/Especificacao_Requisitos_MVP_OSCE_v0.1.docx) e o SAD entregue em [Word](assets/docs/SAD_MVP_OSCE_v1.0.docx) e [Markdown](assets/docs/SAD_MVP_OSCE_v1.0.md). Use os arquivos desta pasta para consultar e evoluir a documentação no projeto. O SAD registra os detalhes que ainda exigem homologação.
 
@@ -88,3 +89,15 @@ Use a mesma [demonstração em HTTPS](#executar-a-segunda-fatia-com-login). Entr
 4. Abra a prova e entre como **avaliador@example.test**. Selecione a Faculdade demonstração e a estação criada. Selecione o estudante na lista da estação e confirme a identidade para finalizar o checklist. A busca pelo código também está disponível.
 
 Com os serviços autenticados em execução, rode `python3 scripts/smoke-management.py` para testar a transição da coordenação para a avaliação.
+
+## Ensaiar a avaliação sem conexão
+
+Inicie o [backend autenticado](#executar-a-segunda-fatia-com-login). Pare o Vite de desenvolvimento se ele estiver usando a porta 5173. Sirva o build autenticado pelo preview HTTPS para habilitar o service worker.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build -- --mode authenticated
+npm --prefix frontend run preview -- --mode authenticated --port 5173
+```
+
+Abra [https://localhost:5173](https://localhost:5173) em um navegador que confie no certificado local `.local/localhost.crt`. Um navegador que apenas ignora o aviso de certificado pode impedir a instalação do service worker. Use o avaliador fictício, abra uma avaliação em rascunho e desconecte a rede. Marque uma resposta que ainda estava vazia, recarregue a mesma URL e confira se aparece **Rascunho salvo neste dispositivo**. Reconecte, aguarde a confirmação do servidor e finalize. Para exercitar reenvio e conflito pela API, execute `python3 scripts/smoke-authenticated.py` com os serviços ativos.

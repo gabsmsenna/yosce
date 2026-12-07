@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -23,7 +23,12 @@ import {
 } from 'lucide-react'
 import { assessmentPath, demoRequest, institutionRequest } from './api'
 import type { ApiRequest, Assessment, Station, Student } from './api'
-import { HttpError, login, logout, refresh, signedRequest } from './session'
+import { HttpError, activeAccount, endedEvent, lastAccount, login, logout, refresh, signedRequest, unavailable } from './session'
+import {
+  clearLease, displayDraft, enqueue, finalizeDraft, forgetDraft, LocalDraftChanged, offlineEnabled,
+  pendingDraft, prepareDraft, prepareShell, restoreDraft, syncDraft,
+} from './offlineDraft'
+import type { DraftScope, PreparedDraft } from './offlineDraft'
 import Management from './Management'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -130,11 +135,15 @@ function AssessmentApp({
   tenant,
   header,
   onSessionEnded,
+  scope,
+  offlineStart,
 }: {
   request: ApiRequest
   tenant?: number
   header: (busy: boolean) => React.ReactNode
   onSessionEnded?: (message: string) => void
+  scope?: DraftScope
+  offlineStart?: PreparedDraft
 }) {
   const [stations, setStations] = useState<Station[]>([])
   const [stationsLoaded, setStationsLoaded] = useState(false)
@@ -143,7 +152,16 @@ function AssessmentApp({
   const [eligible, setEligible] = useState<Student[]>()
   const [studentFilter, setStudentFilter] = useState('')
   const [registration, setRegistration] = useState('')
-  const [assessment, setAssessment] = useState<Assessment>()
+  const [assessment, setAssessment] = useState<Assessment | undefined>(() => offlineStart && displayDraft(offlineStart.data))
+  const [prepared, setPrepared] = useState<PreparedDraft | undefined>(offlineStart)
+  const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
+  const [storageError, setStorageError] = useState('')
+  const [connected, setConnected] = useState(navigator.onLine)
+  const [expired, setExpired] = useState(false)
+  const syncInFlight = useRef(false)
   const [pending, setPending] = useState('Carregando…')
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -166,21 +184,128 @@ function AssessmentApp({
     }
   }
 
+  function updatePrepared(next: PreparedDraft) {
+    setPrepared(next)
+    setAssessment(displayDraft(next.data))
+  }
+
+  async function adoptServer(view: Assessment) {
+    setAssessment(view)
+    if (!scope || !offlineEnabled) return
+    try {
+      if (view.finalizedAt || view.station.status !== 'OPEN') {
+        const blocked = await pendingDraft(scope, view)
+        if (blocked) {
+          updatePrepared(blocked)
+          setConflict(true)
+          setSyncError('A avaliação no servidor já não aceita alterações. Confira as respostas locais.')
+        }
+      } else {
+        await prepareShell()
+        updatePrepared(await prepareDraft(scope, view))
+      }
+    } catch {
+      setStorageError('O modo offline não está disponível neste navegador. Continue com conexão para salvar.')
+    }
+  }
+
   useEffect(() => {
     void run('Carregando…', async () => {
       try {
+        if (offlineStart) return
         setStations(await request<Station[]>(''))
         const params = new URLSearchParams(location.search)
         const stationId = Number(params.get('estacao'))
         const studentId = Number(params.get('estudante'))
         if (Number.isSafeInteger(stationId) && stationId > 0 && Number.isSafeInteger(studentId) && studentId > 0) {
-          setAssessment(await request<Assessment>(assessmentPath(stationId, studentId)))
+          try {
+            await adoptServer(await request<Assessment>(assessmentPath(stationId, studentId)))
+          } catch (failure) {
+            if (failure instanceof HttpError && [401, 403, 404].includes(failure.status)) {
+              await clearLease().catch(() => {})
+            } else if (scope && unavailable(failure)) {
+              const cached = await restoreDraft(params).catch(() => undefined)
+              if (cached?.lease.account === scope.account) {
+                updatePrepared(cached)
+                return
+              }
+            }
+            throw failure
+          }
         }
       } finally {
         setStationsLoaded(true)
       }
     })
   }, [])
+
+  async function synchronize(retry = false) {
+    if (!prepared || syncInFlight.current || (conflict && !retry) || !navigator.onLine) return
+    const { lease } = prepared
+    syncInFlight.current = true
+    setSyncing(true)
+    setSyncError('')
+    if (retry) setConflict(false)
+    const path = assessmentPath(lease.station, lease.student)
+    try {
+      await syncDraft(lease, ({ id, ...change }) => request(path + '/draft-operations/' + id, 'PUT', change),
+        data => updatePrepared({ lease, data }))
+      if (Date.now() >= lease.until || (retry && remaining === 0)) {
+        await adoptServer(await request<Assessment>(path))
+        setExpired(false)
+      }
+    } catch (failure) {
+      const rejected = failure instanceof HttpError && [404, 409, 422].includes(failure.status)
+      if (rejected) setConflict(true)
+      setSyncError(failure instanceof Error ? failure.message : 'As respostas locais aguardam sincronização.')
+      if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(failure.message)
+    } finally {
+      syncInFlight.current = false
+      setSyncing(false)
+    }
+  }
+
+  const remaining = prepared?.data.queue.length ?? 0
+  useEffect(() => {
+    const online = () => { setConnected(true); if (prepared) void synchronize() }
+    const offline = () => setConnected(false)
+    window.addEventListener('online', online)
+    window.addEventListener('offline', offline)
+    const tick = window.setInterval(() => {
+      if (prepared && Date.now() >= prepared.lease.until) setExpired(true)
+      if (prepared && (remaining || Date.now() >= prepared.lease.until) && navigator.onLine && !conflict) {
+        void synchronize()
+      }
+    }, 5000)
+    return () => {
+      window.removeEventListener('online', online)
+      window.removeEventListener('offline', offline)
+      window.clearInterval(tick)
+    }
+  }, [prepared?.lease, remaining, conflict])
+
+  useEffect(() => {
+    if (prepared && remaining && connected && !syncError && !conflict) void synchronize()
+  }, [remaining, connected])
+
+  async function discardLocal() {
+    if (!scope || !prepared || !connected || syncing) return
+    const lease = prepared.lease
+    await run('Carregando versão do servidor…', async () => {
+      const view = await request<Assessment>(assessmentPath(lease.station, lease.student))
+      if (view.finalizedAt || view.station.status !== 'OPEN') {
+        await forgetDraft(lease)
+        setPrepared(undefined)
+        setAssessment(view)
+      } else {
+        updatePrepared(await prepareDraft(scope, view, true))
+      }
+      setConflict(false)
+      setSyncError('')
+      setExpired(false)
+      setDiscarding(false)
+    })
+  }
 
   function search(event: FormEvent) {
     event.preventDefault()
@@ -209,7 +334,7 @@ function AssessmentApp({
   function start() {
     if (!station || !selection || pending) return
     void run('Abrindo avaliação…', async () => {
-      showAssessment(
+      await showAssessment(
         await request<Assessment>(
           assessmentPath(station.id, selection.student.id),
           'PUT',
@@ -219,8 +344,8 @@ function AssessmentApp({
     })
   }
 
-  function showAssessment(view: Assessment) {
-    setAssessment(view)
+  async function showAssessment(view: Assessment) {
+    await adoptServer(view)
     const query = new URLSearchParams({ estacao: String(view.station.id), estudante: String(view.student.id) })
     if (tenant) query.set('instituicao', String(tenant))
     history.replaceState(null, '', '?' + query)
@@ -243,7 +368,17 @@ function AssessmentApp({
 
   function backToStations() {
     history.replaceState(null, '', tenant ? '?instituicao=' + tenant : '/')
+    if (offlineStart) {
+      location.reload()
+      return
+    }
     setAssessment(undefined)
+    setPrepared(undefined)
+    setConflict(false)
+    setSyncError('')
+    setStorageError('')
+    setExpired(false)
+    void clearLease().catch(() => {})
     setStation(undefined)
     setSelection(undefined)
     setEligible(undefined)
@@ -255,24 +390,44 @@ function AssessmentApp({
   }
 
   function save(position: number, optionId: number) {
-    if (!assessment || pending) return
+    if (!assessment || pending || expired || conflict) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
-    void run(
-      'Salvando resposta…',
-      async () => {
-        setAssessment(await request<Assessment>(path + '/answers/' + position, 'PUT', { optionId }))
+    void run(prepared ? 'Salvando no dispositivo…' : 'Salvando resposta…', async () => {
+      if (prepared) {
         setSaveFailed(false)
-      },
-      () => setSaveFailed(true),
-    )
+        const data = await enqueue(prepared.lease, position, optionId)
+        setSyncError('')
+        updatePrepared({ lease: prepared.lease, data })
+      } else {
+        setAssessment(await request<Assessment>(path + '/answers/' + position, 'PUT',
+          { optionId, revision: scope ? assessment.revision : undefined }))
+        setSaveFailed(false)
+      }
+    }, () => setSaveFailed(true))
   }
 
+  const blockedFinalization = saveFailed || Boolean(prepared && (!connected || remaining || syncing || conflict || expired))
+
   function finalize() {
-    if (!assessment || pending || saveFailed) return
+    if (!assessment || pending || blockedFinalization) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Finalizando…', async () => {
-      setAssessment(await request<Assessment>(path + '/finalization', 'PUT'))
-      setConfirming(false)
+      try {
+        const submit = () => request<Assessment>(path + '/finalization', 'PUT',
+          scope ? { revision: assessment.revision } : undefined)
+        const view = prepared ? await finalizeDraft(prepared.lease, assessment.revision, submit) : await submit()
+        setAssessment(view)
+        setPrepared(undefined)
+        setConfirming(false)
+      } catch (failure) {
+        if (prepared && (failure instanceof LocalDraftChanged || (failure instanceof HttpError && failure.status === 409))) {
+          setConflict(true)
+          setSyncError(failure.message)
+          setConfirming(false)
+          return
+        }
+        throw failure
+      }
     })
   }
 
@@ -286,6 +441,20 @@ function AssessmentApp({
   const filteredStudents = eligible?.filter(
     student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
   )
+
+  if (expired && !connected && prepared) {
+    return (
+      <div className="min-h-screen bg-background">
+        {header(busy)}
+        <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6">
+          <Alert variant="warning" role="status">
+            <Lock />
+            <AlertDescription>O acesso offline expirou. Reconecte para recuperar a avaliação.</AlertDescription>
+          </Alert>
+        </main>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -643,31 +812,17 @@ function AssessmentApp({
                   {finalized ? 'Avaliação finalizada' : 'Checklist da estação'}
                 </h1>
 
-                <Badge
-                  role="status"
-                  variant={
-                    pending
-                      ? 'secondary'
-                      : finalized
-                        ? 'success'
-                        : saveFailed
-                          ? 'destructive'
-                          : 'success'
-                  }
-                >
-                  {pending ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : saveFailed ? (
-                    <AlertCircle className="size-3.5" />
-                  ) : (
-                    <CheckCircle2 className="size-3.5" />
-                  )}
-                  {pending ||
-                    (finalized
-                      ? 'Finalização confirmada pelo servidor'
-                      : saveFailed
-                        ? 'Salvamento sem confirmação'
-                        : 'Rascunho salvo no servidor')}
+                <Badge role="status" variant={
+                  conflict || saveFailed ? 'destructive' : pending || syncing ? 'secondary' :
+                    !finalized && prepared && (remaining || !connected || expired) ? 'warning' : 'success'
+                }>
+                  {pending || syncing ? <Loader2 className="size-3.5 animate-spin" /> :
+                    conflict || saveFailed ? <AlertCircle className="size-3.5" /> : <CheckCircle2 className="size-3.5" />}
+                  {pending || (finalized ? 'Finalização confirmada pelo servidor' :
+                    conflict ? 'Conflito de sincronização' : expired ? 'Acesso offline expirado' :
+                      syncing ? 'Sincronizando respostas…' : saveFailed ? 'Salvamento sem confirmação' :
+                        remaining ? 'Rascunho salvo neste dispositivo' :
+                          prepared && !connected ? 'Sem conexão' : 'Rascunho salvo no servidor')}
                 </Badge>
               </div>
 
@@ -681,6 +836,37 @@ function AssessmentApp({
                 <Progress value={progressValue} aria-label="Critérios respondidos" />
               </div>
             </div>
+
+            {storageError && <Alert variant="warning" role="status">
+              <AlertCircle /><AlertDescription>{storageError}</AlertDescription>
+            </Alert>}
+
+            {prepared && !finalized && (remaining > 0 || !connected || conflict || expired || syncError) && (
+              <Alert variant={conflict ? 'destructive' : 'warning'} role="status">
+                <AlertCircle />
+                <AlertDescription className="space-y-3">
+                  <p>{syncError || (remaining > 0
+                    ? `${remaining} alteração(ões) aguardando confirmação do servidor.`
+                    : 'Reconecte para enviar a avaliação ao servidor.')}</p>
+                  {discarding ? (
+                    <div className="flex flex-wrap gap-2">
+                      <p className="w-full">As alterações ainda não confirmadas serão descartadas.</p>
+                      <Button size="sm" variant="outline" onClick={() => setDiscarding(false)}>Cancelar</Button>
+                      <Button size="sm" variant="destructive" disabled={!connected || busy} onClick={() => void discardLocal()}>
+                        Descartar e carregar versão do servidor
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="outline" disabled={!connected || syncing || busy}
+                        onClick={() => void synchronize(true)}>Tentar sincronizar</Button>
+                      {conflict && <Button size="sm" variant="outline" disabled={!connected || busy}
+                        onClick={() => setDiscarding(true)}>Descartar alterações locais</Button>}
+                    </div>
+                  )}
+                </AlertDescription>
+              </Alert>
+            )}
 
             {assessment.score !== null && (
               <Card aria-label="Resultado interno" className="border-emerald-200 bg-emerald-50/40">
@@ -717,7 +903,8 @@ function AssessmentApp({
                 const selectedOption = criterion.options.find(opt => opt.id === selectedOptionId)
                 const isAnswered = selectedOption !== undefined
                 const isZeroSelected = isAnswered && selectedOption.points === 0
-                const locked = busy || finalized || confirming || closed
+                const locallyPending = prepared?.data.queue.some(change => change.position === criterion.position)
+                const locked = busy || finalized || confirming || closed || conflict || expired
 
                 return (
                   <fieldset
@@ -734,9 +921,9 @@ function AssessmentApp({
                       </legend>
 
                       {isAnswered ? (
-                        <Badge variant={isZeroSelected ? 'neutral' : 'success'}>
+                        <Badge variant={locallyPending ? 'warning' : isZeroSelected ? 'neutral' : 'success'}>
                           <Check className="size-3" />
-                          Salvo · {decimal.format(selectedOption.points)}{' '}
+                          {locallyPending ? 'Neste dispositivo' : 'Salvo'} · {decimal.format(selectedOption.points)}{' '}
                           {selectedOption.points === 1 ? 'pt' : 'pts'}
                         </Badge>
                       ) : (
@@ -834,7 +1021,7 @@ function AssessmentApp({
                         <Button variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
                           Voltar ao checklist
                         </Button>
-                        <Button disabled={busy} onClick={finalize}>
+                        <Button disabled={busy || blockedFinalization} onClick={finalize}>
                           {busy ? <Loader2 className="animate-spin" /> : <ClipboardCheck />}
                           Confirmar finalização
                         </Button>
@@ -845,9 +1032,11 @@ function AssessmentApp({
                       <p className="text-sm text-muted-foreground">
                         {saveFailed
                           ? 'Recarregue a avaliação para conferir as respostas salvas.'
-                          : count < total
-                            ? 'Responda aos critérios pendentes para finalizar.'
-                            : 'Todos os critérios foram respondidos e salvos no servidor.'}
+                          : blockedFinalization
+                            ? 'Aguarde a confirmação das respostas para finalizar.'
+                            : count < total
+                              ? 'Responda aos critérios pendentes para finalizar.'
+                              : 'Todos os critérios foram respondidos e salvos no servidor.'}
                       </p>
                       <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
                         {saveFailed && (
@@ -857,7 +1046,7 @@ function AssessmentApp({
                           </Button>
                         )}
                         <Button
-                          disabled={busy || count !== total || saveFailed}
+                          disabled={busy || count !== total || blockedFinalization}
                           onClick={() => setConfirming(true)}
                         >
                           <ClipboardCheck />
@@ -879,6 +1068,8 @@ function AssessmentApp({
 type Institution = { id: number; name: string; canEvaluate: boolean; canCoordinate: boolean }
 
 function AuthenticatedApp() {
+  const [account, setAccount] = useState<string>()
+  const [offlineStart, setOfflineStart] = useState<PreparedDraft>()
   const [institutions, setInstitutions] = useState<Institution[] | null>(null)
   const [institution, setInstitution] = useState<Institution>()
   const [pending, setPending] = useState(true)
@@ -889,6 +1080,9 @@ function AuthenticatedApp() {
 
   async function loadInstitutions() {
     const available = await signedRequest<Institution[]>('/institutions')
+    const current = activeAccount()
+    setAccount(current)
+    setOfflineStart(undefined)
     const previous = Number(new URLSearchParams(location.search).get('instituicao'))
     const restored = available.find(item => item.id === previous)
     setInstitutions(available)
@@ -913,7 +1107,18 @@ function AuthenticatedApp() {
         await refresh()
         await loadInstitutions()
       } catch (failure) {
-        if (!(failure instanceof HttpError && failure.status === 401)) {
+        if (unavailable(failure)) {
+          const cached = await restoreDraft(new URLSearchParams(location.search)).catch(() => undefined)
+          if (cached && cached.lease.account === lastAccount()) {
+            setAccount(cached.lease.account)
+            setOfflineStart(cached)
+            setInstitution({ id: cached.lease.tenant, name: cached.lease.institution, canEvaluate: true, canCoordinate: false })
+            return
+          }
+        }
+        if (failure instanceof HttpError && failure.status === 401) {
+          await clearLease().catch(() => {})
+        } else {
           setError(failure instanceof Error ? failure.message : 'Não foi possível restaurar a sessão.')
         }
       } finally {
@@ -921,6 +1126,11 @@ function AuthenticatedApp() {
       }
     }
     void restore()
+    const onStorage = (event: StorageEvent) => {
+      if (endedEvent(event)) closeSession('A sessão foi alterada em outra aba.')
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
   }, [])
 
   async function enter(event: FormEvent) {
@@ -930,6 +1140,7 @@ function AuthenticatedApp() {
     setError('')
     try {
       await login(email, password)
+      await clearLease().catch(() => {})
       setPassword('')
       await loadInstitutions()
     } catch (failure) {
@@ -941,6 +1152,9 @@ function AuthenticatedApp() {
 
   function closeSession(message = '', clearLocation = false) {
     if (clearLocation) history.replaceState(null, '', '/')
+    void clearLease().catch(() => {})
+    setAccount(undefined)
+    setOfflineStart(undefined)
     setInstitutions(null)
     setInstitution(undefined)
     setError(message)
@@ -949,10 +1163,10 @@ function AuthenticatedApp() {
   async function exit() {
     if (pending) return
     setPending(true)
-    setError('')
+    const remoteLogout = logout()
+    closeSession('', true)
     try {
-      await logout()
-      closeSession('', true)
+      await remoteLogout
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Não foi possível sair. Tente novamente.')
     } finally {
@@ -964,6 +1178,7 @@ function AuthenticatedApp() {
     institutions && institutions.length > 1
       ? () => {
           history.replaceState(null, '', '/')
+          void clearLease().catch(() => {})
           setInstitution(undefined)
           setError('')
         }
@@ -972,6 +1187,7 @@ function AuthenticatedApp() {
     institution?.canCoordinate && institution.canEvaluate
       ? () => {
           history.replaceState(null, '', '?instituicao=' + institution.id)
+          void clearLease().catch(() => {})
           setCoordinate(!coordinate)
         }
       : undefined
@@ -981,7 +1197,7 @@ function AuthenticatedApp() {
       onSwitch={switchInstitution}
       roleAction={coordinate ? 'Avaliar' : 'Preparar prova'}
       onRole={changeRole}
-      onLogout={institutions ? () => void exit() : undefined}
+      onLogout={institutions || institution ? () => void exit() : undefined}
       busy={pending || assessmentBusy}
     />
   )
@@ -1003,7 +1219,9 @@ function AuthenticatedApp() {
           <AssessmentApp
             key={institution.id}
             tenant={institution.id}
-            request={institutionRequest(institution.id)}
+            request={institutionRequest(institution.id, account)}
+            scope={account ? { account, tenant: institution.id, institution: institution.name } : undefined}
+            offlineStart={offlineStart}
             header={header}
             onSessionEnded={closeSession}
           />
@@ -1106,6 +1324,10 @@ function AuthenticatedApp() {
       </main>
     </div>
   )
+}
+
+if (offlineEnabled && navigator.onLine) {
+  void prepareShell().catch(() => {})
 }
 
 const authenticated = import.meta.env.MODE === 'authenticated'

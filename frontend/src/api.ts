@@ -17,6 +17,7 @@ export type Assessment = {
   answers: Record<number, number>
   finalizedAt: string | null
   score: number | null
+  revision: number
 }
 
 export type ApiRequest = <T>(path: string, method?: string, payload?: object) => Promise<T>
@@ -26,8 +27,8 @@ export const demoRequest: ApiRequest = async <T>(path: string, method = 'GET', p
   return response.json() as Promise<T>
 }
 
-export function institutionRequest(tenant: number): ApiRequest {
-  return (path, method, payload) => signedRequest('/institutions/' + tenant + '/stations' + path, method, payload)
+export function institutionRequest(tenant: number, account?: string): ApiRequest {
+  return (path, method, payload) => signedRequest('/institutions/' + tenant + '/stations' + path, method, payload, account)
 }
 
 export function assessmentPath(station: number, student: number) {

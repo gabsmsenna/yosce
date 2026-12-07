@@ -1,0 +1,30 @@
+# Quarta fatia do MVP: retomar a avaliação durante uma queda de rede
+
+O avaliador abre um checklist com conexão, responde durante uma queda e retoma o mesmo rascunho ao recarregar no dispositivo. A abertura da avaliação e o login inicial exigem conexão.
+
+| Entrega | Critério de aceite |
+| --- | --- |
+| Preparar o dispositivo | O build autenticado carrega a interface durante uma queda sem guardar respostas HTTP da API no cache. Apenas a avaliação já preparada pode ser retomada offline. |
+| Registrar cada resposta | A resposta aparece como salva neste dispositivo após a gravação local. A lista mantém a distinção entre zero pontos e ausência de resposta. |
+| Sincronizar | Ao reconectar, o navegador envia a fila na ordem em que foi gravada. A mesma operação retransmitida recebe a confirmação original. Se outra sessão editou o rascunho, a interface mostra o conflito e conserva as respostas locais até descarte explícito ou retomada. |
+| Finalizar | A finalização exige conexão e fila confirmada. A API valida a revisão do rascunho e só então retorna a avaliação finalizada. |
+
+O rascunho é separado por conta, instituição, estação e estudante. O IndexedDB guarda a cópia e a fila cifradas com uma chave não exportável do navegador. Essa proteção é local ao perfil do navegador. A cópia offline fica acessível por até 30 minutos a partir da preparação online. Os dados locais são elegíveis para limpeza após 24 horas e deixam de ser usados após esse prazo. A limpeza física ocorre ao acessar o armazenamento na próxima preparação. Logout e troca de conta encerram o acesso à cópia offline. A sincronização exige sessão válida da conta proprietária.
+
+O escopo cobre o fluxo de RF-25–28 nesta demonstração. Uma intenção de finalização enquanto offline, prevista no [SAD](sad.md#5-aplicação-da-prova-e-recuperação-de-rede), fica para evolução posterior. Nesta fatia o botão aguarda a reconexão. Fechamento da prova, importação em lote, Cognito e QR Code continuam no backlog.
+
+## Ensaio de aceite
+
+1. Preparar uma avaliação com conexão e desligar a rede. Marcar uma resposta de zero que ainda estava vazia.
+2. Simular 15 minutos sem conexão, recarregar a mesma URL e verificar que as respostas novas continuam marcadas. O servidor ainda não deve ter confirmado essas alterações.
+3. Reconectar. Simular a perda da resposta de uma operação já gravada e verificar que o reenvio confirma a revisão original. Finalizar e conferir nota e autoria.
+4. Em dois dispositivos com o mesmo avaliador, alterar o mesmo rascunho na mesma revisão de base. O servidor aceita a primeira mudança e sinaliza conflito na segunda. Conferir as respostas locais, o aviso e a ação explícita para carregar a versão do servidor.
+
+Referências: [T04](requisitos.md), [H-04 e ADR-005](sad.md). A homologação nos dispositivos e navegadores do piloto continua pendente.
+
+## Evidências da demonstração
+
+- O Flyway aplicou a migração de sincronização na base existente e completou as migrações em PostgreSQL vazio. Os testes das três fatias anteriores e o cenário de reenvio e revisão da API passaram.
+- Em Chromium, foram simulados 15 minutos sem rede com recarga offline e recuperação de uma resposta de zero pontos. Uma confirmação perdida foi reenviada sem duplicata e a avaliação foi finalizada com nota 5,00.
+- Em dois contextos de navegador, uma edição concorrente produziu conflito, preservou a resposta local e exigiu descarte explícito para carregar a versão do servidor. Também foi verificado o bloqueio após logout offline e a recuperação após novo login da mesma conta.
+- Com o IndexedDB bloqueado, a interface informou a indisponibilidade do modo offline e continuou salvando com conexão.
