@@ -7,6 +7,7 @@
 | [SAD](docs/sad.md) | Arquitetura, sete diagramas Mermaid, 15 ADRs aprovados, rastreabilidade e homologação. | v1.0, base arquitetural aprovada |
 | [Primeira fatia do backlog](docs/backlog-primeira-fatia.md) | Jornada inicial, itens ordenados, aceite e limites para demonstração. | Demonstração local aprovada |
 | [Segunda fatia do backlog](docs/backlog-segunda-fatia.md) | Login do avaliador, identificação por código e isolamento institucional. | Implementada para demonstração local |
+| [Terceira fatia do backlog](docs/backlog-terceira-fatia.md) | Cadastro, checklist publicado e abertura de prova pela coordenação. | Implementada para demonstração local |
 
 A pasta [assets/docs](assets/docs) preserva o [PRD em Word](assets/docs/PRD_MVP_OSCE_v0.1.docx), a [especificação em Word](assets/docs/Especificacao_Requisitos_MVP_OSCE_v0.1.docx) e o SAD entregue em [Word](assets/docs/SAD_MVP_OSCE_v1.0.docx) e [Markdown](assets/docs/SAD_MVP_OSCE_v1.0.md). Use os arquivos desta pasta para consultar e evoluir a documentação no projeto. O SAD registra os detalhes que ainda exigem homologação.
 
@@ -76,3 +77,14 @@ npm --prefix frontend run build -- --mode authenticated
 ```
 
 O cenário inclui login, renovação, revogação, isolamento na API e no banco, identificação por código, rascunho e finalização. [Contrato OpenAPI](contracts/assessment.openapi.yaml)
+
+## Preparar uma prova como coordenador
+
+Use a mesma [demonstração em HTTPS](#executar-a-segunda-fatia-com-login). Entre com **coordenador@example.test** e a senha fictícia usada pelos avaliadores. Essa conta gerencia a Faculdade demonstração.
+
+1. Em **Estudantes**, cadastre nome e matrícula e anote o código gerado.
+2. Em **Checklists**, crie um critério, salve o rascunho e publique.
+3. Em **Provas**, crie uma prova e adicione uma estação. Selecione a versão publicada, o estudante novo e o **Examinador de demonstração**.
+4. Abra a prova e entre como **avaliador@example.test**. Selecione a Faculdade demonstração e a estação criada. Selecione o estudante na lista da estação e confirme a identidade para finalizar o checklist. A busca pelo código também está disponível.
+
+Com os serviços autenticados em execução, rode `python3 scripts/smoke-management.py` para testar a transição da coordenação para a avaliação.

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { assessmentPath, demoRequest, institutionRequest } from './api'
 import type { ApiRequest, Assessment, Station, Student } from './api'
 import { HttpError, login, logout, refresh, signedRequest } from './session'
+import Management from './Management'
 import './style.css'
 
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
@@ -14,13 +15,18 @@ type FinalizedAssessment = {
 }
 const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 
-function Header({ institution, onSwitch, onLogout, busy, home }: {
-  institution?: string; onSwitch?: () => void; onLogout?: () => void; busy?: boolean; home?: boolean
+function searchable(value: string) {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR')
+}
+
+function Header({ institution, onSwitch, onLogout, busy, home, roleAction, onRole }: {
+  institution?: string; onSwitch?: () => void; onLogout?: () => void; busy?: boolean; home?: boolean; roleAction?: string; onRole?: () => void
 }) {
   return <header className="top"><div className="frame top-inner">
     <span className="brand">{home ? <a href="/">easy<span>osce</span></a> : <>easy<span>osce</span></>}</span>
     <div className="top-actions">
       <span className="environment">{institution || 'Demonstração · Dados fictícios'}</span>
+      {onRole && <button className="top-button" onClick={onRole} disabled={busy}>{roleAction}</button>}
       {onSwitch && <button className="top-button" onClick={onSwitch} disabled={busy}>Trocar instituição</button>}
       {onLogout && <button className="top-button" onClick={onLogout} disabled={busy}>Sair</button>}
     </div>
@@ -32,7 +38,9 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
 }) {
   const [stations, setStations] = useState<Station[]>([])
   const [station, setStation] = useState<Station>()
-  const [student, setStudent] = useState<Student>()
+  const [selection, setSelection] = useState<{ student: Student; code?: string }>()
+  const [eligible, setEligible] = useState<Student[]>()
+  const [studentFilter, setStudentFilter] = useState('')
   const [registration, setRegistration] = useState('')
   const [assessment, setAssessment] = useState<Assessment>()
   const [pending, setPending] = useState('Carregando…')
@@ -72,20 +80,32 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
   function search(event: FormEvent) {
     event.preventDefault()
     if (!station || !registration.trim() || pending) return
-    setStudent(undefined)
+    setSelection(undefined)
     void run('Buscando…', async () => {
       const path = '/' + station.id + '/eligible-student'
-      setStudent(tenant
-        ? await request<Student>(path, 'POST', { code: registration.trim() })
-        : await request<Student>(path + '?registration=' + encodeURIComponent(registration.trim())))
+      const code = tenant ? registration.trim() : undefined
+      const student = code
+        ? await request<Student>(path, 'POST', { code })
+        : await request<Student>(path + '?registration=' + encodeURIComponent(registration.trim()))
+      setSelection({ student, code })
+    })
+  }
+
+  function loadEligible(item: Station) {
+    setStation(item)
+    setEligible(undefined)
+    setStudentFilter('')
+    setSelection(undefined)
+    void run('Carregando estudantes…', async () => {
+      setEligible(await request<Student[]>('/' + item.id + '/eligible-students'))
     })
   }
 
   function start() {
-    if (!station || !student || pending) return
+    if (!station || !selection || pending) return
     void run('Abrindo avaliação…', async () => {
-      showAssessment(await request<Assessment>(assessmentPath(station.id, student.id), 'PUT',
-        tenant ? { code: registration.trim() } : undefined))
+      showAssessment(await request<Assessment>(assessmentPath(station.id, selection.student.id), 'PUT',
+        selection.code ? { code: selection.code } : undefined))
     })
   }
 
@@ -110,7 +130,9 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
     history.replaceState(null, '', tenant ? '?instituicao=' + tenant : '/')
     setAssessment(undefined)
     setStation(undefined)
-    setStudent(undefined)
+    setSelection(undefined)
+    setEligible(undefined)
+    setStudentFilter('')
     setRegistration('')
     setError('')
   }
@@ -138,6 +160,9 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
   const finalized = Boolean(assessment?.finalizedAt)
   const closed = assessment?.station.status !== 'OPEN'
   const busy = Boolean(pending)
+  const filter = searchable(studentFilter.trim())
+  const filteredStudents = eligible?.filter(student =>
+    searchable(student.name).includes(filter) || searchable(student.registration).includes(filter))
 
   return <>
     {header(busy)}
@@ -154,7 +179,7 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
         {!station && <>
           <p className="muted" role="status">{pending || (stations.length ? 'Selecione a estação que você vai avaliar.' : 'Nenhuma estação disponível.')}</p>
           {stations.map(item => <button className="station-row" key={item.id} disabled={item.status !== 'OPEN' || busy}
-            onClick={() => { setStation(item); setError('') }}>
+            onClick={() => loadEligible(item)}>
             <span><strong>{item.title}</strong><small>{item.examTitle}</small></span>
             <span>{item.status === 'OPEN' ? 'Selecionar' : 'Indisponível'}</span>
           </button>)}
@@ -185,23 +210,43 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
           <p className="muted">{station.title}</p>
           <section className="panel" aria-labelledby="identify">
             <h2 id="identify">Identificar estudante</h2>
-            <form className="search" onSubmit={search}>
-              <label>{tenant ? 'Código do estudante' : 'Matrícula'}
-                <input required value={registration} placeholder={tenant ? 'OSCE-A7K9' : 'DEMO-001'} autoComplete="off"
-                  maxLength={64} disabled={busy}
-                  onChange={event => { setRegistration(event.target.value); setStudent(undefined); setError('') }} />
-              </label>
-              <button className="primary" disabled={busy || !registration.trim()}>Buscar</button>
-            </form>
-            {student && <div className="confirmation">
-              <p><strong>{student.name}</strong><br />{student.registration}</p>
+            {eligible && eligible.length > 0 && <>
+              <div className="search">
+                <label>Filtrar por nome ou matrícula
+                  <input type="search" value={studentFilter} autoComplete="off" disabled={busy}
+                    onChange={event => { setStudentFilter(event.target.value); setSelection(undefined); setError('') }} />
+                </label>
+              </div>
+              <ul className="student-roster" aria-label="Estudantes elegíveis">
+                {filteredStudents?.map(item => <li key={item.id}>
+                  <button className="station-row" disabled={busy} aria-pressed={selection?.student.id === item.id}
+                    onClick={() => { setSelection({ student: item }); setError('') }}>
+                    <span><strong>{item.name}</strong><small>Matrícula {item.registration}</small></span>
+                    <span>{selection?.student.id === item.id ? 'Selecionado' : 'Selecionar'}</span>
+                  </button>
+                </li>)}
+              </ul>
+              {filteredStudents?.length === 0 && <p role="status">Nenhum estudante corresponde ao filtro.</p>}
+            </>}
+            {eligible?.length === 0 && <p role="status">Nenhum estudante elegível nesta estação.</p>}
+            {!eligible && !busy && <button className="secondary" onClick={() => loadEligible(station)}>Tentar carregar a lista</button>}
+            {selection && <div className="confirmation">
+              <p><strong>{selection.student.name}</strong><br />Matrícula {selection.student.registration}</p>
               <button className="primary" onClick={start} disabled={busy}>Confirmar estudante</button>
             </div>}
-            <p role="status">{pending}</p>
+            <details className="student-code-search">
+              <summary>{tenant ? 'Buscar pelo código do estudante' : 'Buscar pela matrícula'}</summary>
+              <form className="search" onSubmit={search}>
+                <label>{tenant ? 'Código do estudante' : 'Matrícula'}
+                  <input required value={registration} autoComplete="off" maxLength={64} disabled={busy}
+                    onChange={event => { setRegistration(event.target.value); setSelection(undefined); setError('') }} />
+                </label>
+                <button className="primary" disabled={busy || !registration.trim()}>Buscar</button>
+              </form>
+            </details>
+            {pending && <p role="status">{pending}</p>}
           </section>
-          <button className="secondary" disabled={busy} onClick={() => {
-            setStation(undefined); setStudent(undefined); setRegistration(''); setError('')
-          }}>Voltar às estações</button>
+          <button className="secondary" disabled={busy} onClick={backToStations}>Voltar às estações</button>
         </>}
       </>}
       {assessment && <>
@@ -253,12 +298,13 @@ function AssessmentApp({ request, tenant, header, onSessionEnded }: {
   </>
 }
 
-type Institution = { id: number; name: string }
+type Institution = { id: number; name: string; canEvaluate: boolean; canCoordinate: boolean }
 
 function AuthenticatedApp() {
   const [institutions, setInstitutions] = useState<Institution[] | null>(null)
   const [institution, setInstitution] = useState<Institution>()
   const [pending, setPending] = useState(true)
+  const [coordinate, setCoordinate] = useState(false)
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -268,13 +314,18 @@ function AuthenticatedApp() {
     const previous = Number(new URLSearchParams(location.search).get('instituicao'))
     const restored = available.find(item => item.id === previous)
     setInstitutions(available)
-    if (restored) setInstitution(restored)
+    if (restored) {
+      setInstitution(restored)
+      const assessmentInUrl = new URLSearchParams(location.search).has('estacao')
+      setCoordinate(restored.canCoordinate && (!restored.canEvaluate || !assessmentInUrl))
+    }
     else if (available.length === 1) choose(available[0])
   }
 
   function choose(item: Institution) {
     history.replaceState(null, '', '?instituicao=' + item.id)
     setInstitution(item)
+    setCoordinate(item.canCoordinate)
   }
 
   useEffect(() => {
@@ -335,13 +386,20 @@ function AuthenticatedApp() {
     setInstitution(undefined)
     setError('')
   } : undefined
+  const changeRole = institution?.canCoordinate && institution.canEvaluate ? () => {
+    history.replaceState(null, '', '?instituicao=' + institution.id)
+    setCoordinate(!coordinate)
+  } : undefined
   const header = (assessmentBusy = false) => <Header institution={institution?.name} onSwitch={switchInstitution}
+    roleAction={coordinate ? 'Avaliar' : 'Preparar prova'} onRole={changeRole}
     onLogout={institutions ? () => void exit() : undefined} busy={pending || assessmentBusy} />
 
   if (institution) return <>
     {error && <div className="frame"><p className="error" role="alert">{error}</p></div>}
-    <AssessmentApp key={institution.id} tenant={institution.id} request={institutionRequest(institution.id)}
-      header={header} onSessionEnded={closeSession} />
+    {coordinate
+      ? <Management key={institution.id} tenant={institution.id} header={header} onSessionEnded={closeSession} />
+      : <AssessmentApp key={institution.id} tenant={institution.id} request={institutionRequest(institution.id)}
+          header={header} onSessionEnded={closeSession} />}
   </>
 
   return <>
