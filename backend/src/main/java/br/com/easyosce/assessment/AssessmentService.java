@@ -51,6 +51,17 @@ public class AssessmentService {
         return lookup(tenant, examiner, station, normalized, true);
     }
 
+    @Transactional(readOnly = true)
+    public List<Student> eligibleStudents(long tenant, long examiner, long stationId) {
+        requireOpen(station(tenant, examiner, stationId));
+        return db.sql("""
+            select s.id, s.registration, s.name from student s
+            join station_student a on (a.tenant_id, a.student_id) = (s.tenant_id, s.id)
+            where s.tenant_id = ? and a.station_id = ?
+            order by s.name, s.registration, s.id
+            """).params(tenant, stationId).query(Student.class).list();
+    }
+
     List<FinalizedSummary> finalizedByCode(long tenant, String code) {
         String normalized = normalizeCode(code);
         if (normalized.length() > 64 || normalized.isBlank()) return List.of();

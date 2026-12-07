@@ -29,6 +29,11 @@ class DemoAssessmentController {
         return assessments.lookup(DEMO_TENANT, DEMO_EXAMINER, station, registration);
     }
 
+    @GetMapping("/{station}/eligible-students")
+    List<AssessmentService.Student> eligibleStudents(@PathVariable long station) {
+        return assessments.eligibleStudents(DEMO_TENANT, DEMO_EXAMINER, station);
+    }
+
     @PutMapping(ASSESSMENT)
     AssessmentService.View start(@PathVariable long station, @PathVariable long student) {
         return assessments.start(DEMO_TENANT, DEMO_EXAMINER, station, student);

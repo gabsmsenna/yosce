@@ -3,6 +3,7 @@ package br.com.easyosce.auth;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.LongFunction;
+import java.util.function.Supplier;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -20,19 +21,39 @@ public class InstitutionAccess {
         this.db = db;
     }
 
-    public record Institution(long id, String name) {}
+    public record Institution(long id, String name, boolean canEvaluate, boolean canCoordinate) {}
+    private record Membership(long tenantId, boolean canEvaluate, boolean canCoordinate) {}
 
     @Transactional(readOnly = true)
     public List<Institution> institutions(Jwt jwt) {
         UUID account = requireSession(jwt);
-        List<Long> ids = db.sql("""
-            select tenant_id from evaluator_membership where account_id = ? and active order by tenant_id
-            """).param(account).query(Long.class).list();
-        return ids.stream().map(id -> {
-            applyTenant(id);
-            return db.sql("select id, name from institution where id = ?")
-                .param(id).query(Institution.class).single();
+        List<Membership> memberships = db.sql("""
+            select tenant_id, bool_or(evaluator) as can_evaluate, bool_or(coordinator) as can_coordinate
+            from (
+                select tenant_id, true as evaluator, false as coordinator from evaluator_membership
+                where account_id = ? and active
+                union all
+                select tenant_id, false, true from coordinator_membership where account_id = ? and active
+            ) memberships group by tenant_id order by tenant_id
+            """).params(account, account).query(Membership.class).list();
+        return memberships.stream().map(membership -> {
+            applyTenant(membership.tenantId());
+            String name = db.sql("select name from institution where id = ?")
+                .param(membership.tenantId()).query(String.class).single();
+            return new Institution(membership.tenantId(), name, membership.canEvaluate(), membership.canCoordinate());
         }).toList();
+    }
+
+    @Transactional
+    public <T> T coordinate(Jwt jwt, long tenant, Supplier<T> work) {
+        UUID account = requireSession(jwt);
+        boolean allowed = db.sql("""
+            select exists(select 1 from coordinator_membership where account_id = ? and tenant_id = ? and active)
+            """).params(account, tenant).query(Boolean.class).single();
+        if (!allowed) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Instituição indisponível.");
+        applyTenant(tenant);
+        db.sql("select set_config('osce.coordinator', 'true', true)").query(String.class).single();
+        return work.get();
     }
 
     @Transactional

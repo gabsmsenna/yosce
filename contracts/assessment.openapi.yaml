@@ -1,9 +1,10 @@
 openapi: 3.1.0
 info:
   title: Easy OSCE · Avaliação de estação
-  version: 0.2.0
-  description: O perfil authenticated usa contas individuais e rotas por instituição.
-    O perfil demo usa identidade local e preserva o fluxo da primeira fatia.
+  version: 0.3.0
+  description: O perfil authenticated oferece avaliação e gestão por instituição,
+    conforme o vínculo da conta. O perfil demo preserva o fluxo local da primeira
+    fatia.
 servers:
 - url: /api/v1
 security:
@@ -303,13 +304,16 @@ paths:
         '401':
           description: Sessão inválida ou expirada
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Identification'
       security:
       - bearer: []
+      description: Ao confirmar um estudante selecionado na lista, o corpo pode ser
+        omitido. Quando o código é informado, ele deve corresponder ao estudante.
+        A estação deve estar aberta, atribuída ao avaliador e vinculada ao estudante.
   /institutions/{tenant}/stations/{station}/assessments/{student}/answers/{position}:
     parameters:
     - $ref: '#/components/parameters/Tenant'
@@ -536,6 +540,353 @@ paths:
           description: Sessão inválida ou expirada
         '404':
           description: Instituição indisponível
+  /institutions/{tenant}/management:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    get:
+      summary: Consultar dados de preparação da instituição
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagementOverview'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /institutions/{tenant}/management/students:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    post:
+      summary: Cadastrar estudante e gerar código
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedStudent'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentInput'
+  /institutions/{tenant}/management/checklists:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    post:
+      summary: Criar rascunho de checklist
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecklistDraft'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecklistInput'
+  /institutions/{tenant}/management/checklists/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Salvar alterações de checklist em rascunho
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecklistDraft'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChecklistInput'
+  /institutions/{tenant}/management/checklists/{id}/publication:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Publicar versão imutável do checklist
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecklistDraft'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /institutions/{tenant}/management/exams:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    post:
+      summary: Criar prova em preparação
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedExam'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamInput'
+  /institutions/{tenant}/management/exams/{id}/stations:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    post:
+      summary: Adicionar estação com vínculos e checklist fixado
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedStation'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StationInput'
+  /institutions/{tenant}/management/exams/{id}/opening:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Validar a configuração e abrir a prova
+      description: Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedExam'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou registro indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /stations/{station}/eligible-students:
+    parameters:
+    - $ref: '#/components/parameters/Station'
+    get:
+      summary: Listar estudantes elegíveis da estação aberta
+      security:
+      - demo: []
+      responses:
+        '200':
+          description: Identificação mínima para seleção do estudante.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Student'
+        '404':
+          description: Instituição ou estação indisponível
+        '409':
+          description: Prova não aberta
+  /institutions/{tenant}/stations/{station}/eligible-students:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    get:
+      summary: Listar estudantes elegíveis da estação aberta
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Identificação mínima para seleção do estudante.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Student'
+        '404':
+          description: Instituição ou estação indisponível
+        '409':
+          description: Prova não aberta
+        '401':
+          description: Sessão inválida ou expirada
 components:
   securitySchemes:
     demo:
@@ -708,12 +1059,18 @@ components:
       required:
       - id
       - name
+      - canEvaluate
+      - canCoordinate
       properties:
         id:
           type: integer
           minimum: 1
         name:
           type: string
+        canEvaluate:
+          type: boolean
+        canCoordinate:
+          type: boolean
     Credentials:
       type: object
       required:
@@ -763,3 +1120,291 @@ components:
         finalizedAt:
           type: string
           format: date-time
+    StudentInput:
+      type: object
+      required:
+      - name
+      - registration
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        registration:
+          type: string
+          minLength: 1
+          maxLength: 64
+    ManagedStudent:
+      type: object
+      required:
+      - id
+      - name
+      - registration
+      - code
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        registration:
+          type: string
+          minLength: 1
+          maxLength: 64
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+    ManagedExaminer:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+    ChecklistInput:
+      type: object
+      required:
+      - title
+      - criteria
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        criteria:
+          type: array
+          items:
+            type: object
+            required:
+            - label
+            - options
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 240
+              options:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - label
+                  - points
+                  properties:
+                    label:
+                      type: string
+                      minLength: 1
+                      maxLength: 120
+                    points:
+                      type: number
+                      minimum: 0
+                      maximum: 999999.99
+                      multipleOf: 0.01
+                maxItems: 8
+          maxItems: 30
+    ChecklistDraft:
+      type: object
+      required:
+      - id
+      - title
+      - criteria
+      - publishedVersionId
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        criteria:
+          type: array
+          items:
+            type: object
+            required:
+            - label
+            - options
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 240
+              options:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - label
+                  - points
+                  properties:
+                    label:
+                      type: string
+                      minLength: 1
+                      maxLength: 120
+                    points:
+                      type: number
+                      minimum: 0
+                      maximum: 999999.99
+                      multipleOf: 0.01
+                maxItems: 8
+          maxItems: 30
+        publishedVersionId:
+          type:
+          - integer
+          - 'null'
+    PublishedVersion:
+      type: object
+      required:
+      - id
+      - title
+      - version
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        version:
+          type: integer
+          minimum: 1
+    ExamInput:
+      type: object
+      required:
+      - title
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+    ManagedExam:
+      type: object
+      required:
+      - id
+      - title
+      - status
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        status:
+          enum:
+          - PREPARATION
+          - OPEN
+          - CLOSED
+    StationInput:
+      type: object
+      required:
+      - title
+      - checklistId
+      - weight
+      - examinerIds
+      - studentIds
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        checklistId:
+          type: integer
+          minimum: 1
+        weight:
+          type: number
+          minimum: 0.01
+          maximum: 9999.99
+          multipleOf: 0.01
+        examinerIds:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          minItems: 1
+          maxItems: 500
+        studentIds:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          minItems: 1
+          maxItems: 500
+    ManagedStation:
+      type: object
+      required:
+      - id
+      - examId
+      - title
+      - checklistId
+      - weight
+      - examinerCount
+      - studentCount
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        examId:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        checklistId:
+          type: integer
+          minimum: 1
+        weight:
+          type: number
+          minimum: 0.01
+          maximum: 9999.99
+          multipleOf: 0.01
+        examinerCount:
+          type: integer
+        studentCount:
+          type: integer
+    ManagementOverview:
+      type: object
+      required:
+      - students
+      - examiners
+      - drafts
+      - versions
+      - exams
+      - stations
+      properties:
+        students:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedStudent'
+        examiners:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedExaminer'
+        drafts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChecklistDraft'
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublishedVersion'
+        exams:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedExam'
+        stations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedStation'

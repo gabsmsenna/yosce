@@ -34,6 +34,12 @@ class AuthenticatedAssessmentController {
 
     record Identification(String code) {}
 
+    @GetMapping(STATIONS + "/{station}/eligible-students")
+    List<AssessmentService.Student> eligibleStudents(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                                      @PathVariable long station) {
+        return access.within(jwt, tenant, examiner -> assessments.eligibleStudents(tenant, examiner, station));
+    }
+
     @PostMapping("/{tenant}/finalized-assessments/search")
     List<AssessmentService.FinalizedSummary> finalized(@AuthenticationPrincipal Jwt jwt,
                                                       @PathVariable long tenant,
@@ -51,9 +57,9 @@ class AuthenticatedAssessmentController {
     @PutMapping(ASSESSMENT)
     AssessmentService.View start(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                   @PathVariable long station, @PathVariable long student,
-                                  @RequestBody Identification identification) {
+                                  @RequestBody(required = false) Identification identification) {
         return access.within(jwt, tenant, examiner -> {
-            if (identify(tenant, examiner, station, identification).id() != student) {
+            if (identification != null && identify(tenant, examiner, station, identification).id() != student) {
                 throw AssessmentFailure.missing("Código indisponível para esta estação.");
             }
             return assessments.startAuthenticated(tenant, examiner, station, student);

@@ -140,11 +140,18 @@ def check_assessment():
         commit;
     """)
     try:
+        eligible, _ = client.request(prefix + "/eligible-students")
+        assert {"id": temp_id, "name": "Estudante sintético", "registration": code} in eligible
+        assert not any(student["registration"] == "DEMO-002" or student["id"] == 101 for student in eligible)
+        visitor.request(prefix + "/eligible-students", expected=404)
+        client.request(prefix + "/assessments/2", "PUT", expected=404)
         for unavailable in ("INEXISTENTE", "OSCE-K4P8", "OSCE-B6M2"):
             client.request(prefix + "/eligible-student", "POST", {"code": unavailable}, expected=404)
         student, _ = client.request(prefix + "/eligible-student", "POST", {"code": code.lower()})
         assert student["id"] == temp_id
         client.request(path, "PUT", {"code": "OSCE-A7K9"}, expected=404)
+        client.request(path, expected=404)
+        assert client.request(path, "PUT")[0]["student"]["id"] == temp_id
         client.request(path, "PUT", {"code": code})
         client.request(path + "/answers/1", "PUT", {"optionId": 1})
         client.session("refresh")
@@ -199,6 +206,7 @@ def check_shared_finalized():
         final, _ = author.request(assessment + "/finalization", "PUT")
         assert colleague.request(assessment, "PUT", identification)[0] == final
         sql(f"delete from station_examiner where tenant_id = 2 and station_id = {fixture} and examiner_id = 3;")
+        colleague.request(station + "/eligible-students", expected=404)
         assert colleague.request(search, "POST", identification)[0][0]["stationId"] == fixture
         assert colleague.request(assessment)[0] == final
         colleague.request(assessment + "/answers/1", "PUT", {"optionId": 1}, expected=404)

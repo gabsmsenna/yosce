@@ -29,6 +29,9 @@ class LocalFixtureConfiguration {
             membership(admin, evaluator, 1, 1);
             membership(admin, evaluator, 2, 2);
             membership(admin, visitor, 2, 3);
+            UUID coordinator = account(admin, "coordenador@example.test", encoder.encode(password));
+            admin.sql("insert into coordinator_membership (account_id, tenant_id) values (?, 1) on conflict do nothing")
+                .param(coordinator).update();
         };
     }
 
