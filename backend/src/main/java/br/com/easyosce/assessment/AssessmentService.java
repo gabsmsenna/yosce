@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,6 +13,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AssessmentService {
     private final JdbcClient db;
+    private static final String STATION_DETAILS = """
+        select s.id, s.title, e.title as exam_title, e.status, s.checklist_id, c.version
+        from station s
+        join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
+        join checklist_version c on (c.tenant_id, c.id) = (s.tenant_id, s.checklist_id)
+        """;
 
     public AssessmentService(JdbcClient db) {
         this.db = db;
@@ -22,32 +29,73 @@ public class AssessmentService {
     record Option(int id, String label, BigDecimal points) {}
     record Criterion(int position, String label, List<Option> options) {}
     record Submission(Long examinerId, OffsetDateTime finalizedAt, BigDecimal score) {}
+    record FinalizedSummary(long stationId, long studentId, String stationTitle, String examTitle,
+                            OffsetDateTime finalizedAt) {}
     record View(Station station, Student student, List<Criterion> criteria, Map<Integer, Integer> answers,
                 OffsetDateTime finalizedAt, BigDecimal score) {}
 
     List<Station> stations(long tenant, long examiner) {
-        return db.sql("""
-            select s.id, s.title, e.title as exam_title, e.status, s.checklist_id, c.version
-            from station s
-            join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
-            join checklist_version c on (c.tenant_id, c.id) = (s.tenant_id, s.checklist_id)
+        return db.sql(STATION_DETAILS + """
             join station_examiner a on (a.tenant_id, a.station_id) = (s.tenant_id, s.id)
             where s.tenant_id = ? and a.examiner_id = ? order by s.id
             """).params(tenant, examiner).query(Station.class).list();
     }
 
     Student lookup(long tenant, long examiner, long station, String registration) {
+        return lookup(tenant, examiner, station, registration.strip(), false);
+    }
+
+    Student lookupCode(long tenant, long examiner, long station, String code) {
+        String normalized = normalizeCode(code);
+        if (normalized.length() > 64 || normalized.isBlank()) throw codeUnavailable();
+        return lookup(tenant, examiner, station, normalized, true);
+    }
+
+    List<FinalizedSummary> finalizedByCode(long tenant, String code) {
+        String normalized = normalizeCode(code);
+        if (normalized.length() > 64 || normalized.isBlank()) return List.of();
+        return db.sql("""
+            select a.station_id, a.student_id, s.title as station_title, e.title as exam_title, a.finalized_at
+            from assessment a
+            join student st on (st.tenant_id, st.id) = (a.tenant_id, a.student_id)
+            join station s on (s.tenant_id, s.id) = (a.tenant_id, a.station_id)
+            join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
+            where a.tenant_id = ? and st.identification_code = ? and a.finalized_at is not null
+            order by a.finalized_at desc, a.station_id
+            """).params(tenant, normalized).query(FinalizedSummary.class).list();
+    }
+
+    private static String normalizeCode(String code) {
+        return code == null ? "" : code.strip().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private Student lookup(long tenant, long examiner, long station, String identifier, boolean byCode) {
         requireOpen(station(tenant, examiner, station));
+        String column = byCode ? "s.identification_code" : "s.registration";
         return db.sql("""
             select s.id, s.registration, s.name from student s
             join station_student a on (a.tenant_id, a.student_id) = (s.tenant_id, s.id)
-            where s.tenant_id = ? and a.station_id = ? and s.registration = ?
-            """).params(tenant, station, registration.strip()).query(Student.class).optional()
-            .orElseThrow(() -> AssessmentFailure.missing("Matrícula não encontrada entre os estudantes desta estação."));
+            where s.tenant_id = ? and a.station_id = ? and %s = ?
+            """.formatted(column)).params(tenant, station, identifier).query(Student.class).optional()
+            .orElseThrow(() -> byCode ? codeUnavailable() :
+                AssessmentFailure.missing("Matrícula não encontrada entre os estudantes desta estação."));
+    }
+
+    private static AssessmentFailure codeUnavailable() {
+        return AssessmentFailure.missing("Código indisponível para esta estação.");
     }
 
     @Transactional
     public View start(long tenant, long examiner, long stationId, long studentId) {
+        return start(tenant, examiner, stationId, studentId, false);
+    }
+
+    @Transactional
+    public View startAuthenticated(long tenant, long examiner, long stationId, long studentId) {
+        return start(tenant, examiner, stationId, studentId, true);
+    }
+
+    private View start(long tenant, long examiner, long stationId, long studentId, boolean sharedFinalized) {
         Station station = station(tenant, examiner, stationId);
         requireOpen(station);
         student(tenant, stationId, studentId);
@@ -55,13 +103,27 @@ public class AssessmentService {
             insert into assessment (tenant_id, station_id, student_id, examiner_id, checklist_id)
             values (?, ?, ?, ?, ?) on conflict (tenant_id, station_id, student_id) do nothing
             """).params(tenant, stationId, studentId, examiner, station.checklistId()).update();
-        return read(tenant, examiner, stationId, studentId);
+        return sharedFinalized
+            ? readAuthenticated(tenant, examiner, stationId, studentId)
+            : view(tenant, station, studentId, submission(tenant, examiner, stationId, studentId, false));
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public View read(long tenant, long examiner, long stationId, long studentId) {
         Station station = station(tenant, examiner, stationId);
         return view(tenant, station, studentId, submission(tenant, examiner, stationId, studentId, false));
+    }
+
+    View readAuthenticated(long tenant, long examiner, long stationId, long studentId) {
+        Optional<Submission> finalized = db.sql("""
+            select examiner_id, finalized_at, score from assessment
+            where tenant_id = ? and station_id = ? and student_id = ? and finalized_at is not null
+            """).params(tenant, stationId, studentId).query(Submission.class).optional();
+        if (finalized.isEmpty()) return read(tenant, examiner, stationId, studentId);
+
+        Station station = db.sql(STATION_DETAILS + "where s.tenant_id = ? and s.id = ?")
+            .params(tenant, stationId).query(Station.class).single();
+        return view(tenant, station, studentId, finalized.get());
     }
 
     @Transactional

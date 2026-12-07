@@ -1,14 +1,35 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { assessmentPath, request } from './api'
-import type { Assessment, Station, Student } from './api'
+import { assessmentPath, demoRequest, institutionRequest } from './api'
+import type { ApiRequest, Assessment, Station, Student } from './api'
+import { HttpError, login, logout, refresh, signedRequest } from './session'
 import './style.css'
 
 const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
 const scoreFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-function App() {
+type FinalizedAssessment = {
+  stationId: number; studentId: number; stationTitle: string; examTitle: string; finalizedAt: string
+}
+const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+
+function Header({ institution, onSwitch, onLogout, busy, home }: {
+  institution?: string; onSwitch?: () => void; onLogout?: () => void; busy?: boolean; home?: boolean
+}) {
+  return <header className="top"><div className="frame top-inner">
+    <span className="brand">{home ? <a href="/">easy<span>osce</span></a> : <>easy<span>osce</span></>}</span>
+    <div className="top-actions">
+      <span className="environment">{institution || 'Demonstração · Dados fictícios'}</span>
+      {onSwitch && <button className="top-button" onClick={onSwitch} disabled={busy}>Trocar instituição</button>}
+      {onLogout && <button className="top-button" onClick={onLogout} disabled={busy}>Sair</button>}
+    </div>
+  </div></header>
+}
+
+function AssessmentApp({ request, tenant, header, onSessionEnded }: {
+  request: ApiRequest; tenant?: number; header: (busy: boolean) => React.ReactNode; onSessionEnded?: (message: string) => void
+}) {
   const [stations, setStations] = useState<Station[]>([])
   const [station, setStation] = useState<Station>()
   const [student, setStudent] = useState<Student>()
@@ -18,6 +39,8 @@ function App() {
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
+  const [consultationCode, setConsultationCode] = useState('')
+  const [consultationResults, setConsultationResults] = useState<FinalizedAssessment[]>()
 
   async function run(label: string, work: () => Promise<void>, onFailure?: () => void) {
     setPending(label)
@@ -25,7 +48,9 @@ function App() {
     try {
       await work()
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Ocorreu um erro. Tente novamente.')
+      const message = failure instanceof Error ? failure.message : 'Ocorreu um erro. Tente novamente.'
+      setError(message)
+      if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(message)
       onFailure?.()
     } finally {
       setPending('')
@@ -49,17 +74,45 @@ function App() {
     if (!station || !registration.trim() || pending) return
     setStudent(undefined)
     void run('Buscando…', async () => {
-      setStudent(await request<Student>('/' + station.id + '/eligible-student?registration=' +
-        encodeURIComponent(registration.trim())))
+      const path = '/' + station.id + '/eligible-student'
+      setStudent(tenant
+        ? await request<Student>(path, 'POST', { code: registration.trim() })
+        : await request<Student>(path + '?registration=' + encodeURIComponent(registration.trim())))
     })
   }
 
   function start() {
     if (!station || !student || pending) return
     void run('Abrindo avaliação…', async () => {
-      setAssessment(await request<Assessment>(assessmentPath(station.id, student.id), 'PUT'))
-      history.replaceState(null, '', '?estacao=' + station.id + '&estudante=' + student.id)
+      showAssessment(await request<Assessment>(assessmentPath(station.id, student.id), 'PUT',
+        tenant ? { code: registration.trim() } : undefined))
     })
+  }
+
+  function showAssessment(view: Assessment) {
+    setAssessment(view)
+    const query = new URLSearchParams({ estacao: String(view.station.id), estudante: String(view.student.id) })
+    if (tenant) query.set('instituicao', String(tenant))
+    history.replaceState(null, '', '?' + query)
+  }
+
+  function searchFinalized(event: FormEvent) {
+    event.preventDefault()
+    if (!tenant || !consultationCode.trim() || pending) return
+    setConsultationResults(undefined)
+    void run('Buscando avaliações…', async () => {
+      setConsultationResults(await signedRequest<FinalizedAssessment[]>(
+        '/institutions/' + tenant + '/finalized-assessments/search', 'POST', { code: consultationCode.trim() }))
+    })
+  }
+
+  function backToStations() {
+    history.replaceState(null, '', tenant ? '?instituicao=' + tenant : '/')
+    setAssessment(undefined)
+    setStation(undefined)
+    setStudent(undefined)
+    setRegistration('')
+    setError('')
   }
 
   function save(position: number, optionId: number) {
@@ -87,10 +140,7 @@ function App() {
   const busy = Boolean(pending)
 
   return <>
-    <header className="top"><div className="frame top-inner">
-      <a className="brand" href="/">easy<span>osce</span></a>
-      <span className="environment">Demonstração · Dados fictícios</span>
-    </div></header>
+    {header(busy)}
     {assessment && <div className="identity">
       <div className="frame identity-inner">
         <div><strong>{assessment.student.name}</strong><span>{assessment.student.registration}</span></div>
@@ -108,15 +158,37 @@ function App() {
             <span><strong>{item.title}</strong><small>{item.examTitle}</small></span>
             <span>{item.status === 'OPEN' ? 'Selecionar' : 'Indisponível'}</span>
           </button>)}
-          {!stations.length && error && <a href="/">Tentar novamente</a>}
+          {error && !pending && stations.length === 0 &&
+            <button className="secondary" onClick={() => location.reload()}>Recarregar estações</button>}
+          {tenant && <section className="panel" aria-labelledby="finalized-search">
+            <h2 id="finalized-search">Consultar avaliações finalizadas</h2>
+            <form className="search" onSubmit={searchFinalized}>
+              <label>Código do estudante
+                <input required value={consultationCode} maxLength={64} autoComplete="off" disabled={busy}
+                  onChange={event => { setConsultationCode(event.target.value); setConsultationResults(undefined) }} />
+              </label>
+              <button className="primary" disabled={busy || !consultationCode.trim()}>Consultar</button>
+            </form>
+            {consultationResults?.length === 0 &&
+              <p role="status">Nenhuma avaliação finalizada para esse código nesta instituição.</p>}
+            {consultationResults?.map(item => <button className="station-row" key={item.stationId} disabled={busy}
+              onClick={() => void run('Abrindo avaliação…', async () => {
+                showAssessment(await request<Assessment>(assessmentPath(item.stationId, item.studentId)))
+              })}>
+              <span><strong>{item.stationTitle}</strong><small>{item.examTitle}</small>
+                <small>{finalizedDate.format(new Date(item.finalizedAt))}</small></span>
+              <span>Visualizar</span>
+            </button>)}
+          </section>}
         </>}
         {station && <>
           <p className="muted">{station.title}</p>
           <section className="panel" aria-labelledby="identify">
             <h2 id="identify">Identificar estudante</h2>
             <form className="search" onSubmit={search}>
-              <label>Matrícula
-                <input required value={registration} placeholder="DEMO-001" autoComplete="off" disabled={busy}
+              <label>{tenant ? 'Código do estudante' : 'Matrícula'}
+                <input required value={registration} placeholder={tenant ? 'OSCE-A7K9' : 'DEMO-001'} autoComplete="off"
+                  maxLength={64} disabled={busy}
                   onChange={event => { setRegistration(event.target.value); setStudent(undefined); setError('') }} />
               </label>
               <button className="primary" disabled={busy || !registration.trim()}>Buscar</button>
@@ -159,6 +231,9 @@ function App() {
             ))}</div>
           </fieldset>)}
         </div>
+        {finalized && <div className="actions">
+          <button className="secondary" onClick={backToStations}>Voltar às estações</button>
+        </div>}
         {!finalized && !closed && <div className="actions">
           {confirming ? <>
             <p>Confirma o envio? As respostas ficarão disponíveis apenas para consulta.</p>
@@ -178,4 +253,122 @@ function App() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+type Institution = { id: number; name: string }
+
+function AuthenticatedApp() {
+  const [institutions, setInstitutions] = useState<Institution[] | null>(null)
+  const [institution, setInstitution] = useState<Institution>()
+  const [pending, setPending] = useState(true)
+  const [error, setError] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+
+  async function loadInstitutions() {
+    const available = await signedRequest<Institution[]>('/institutions')
+    const previous = Number(new URLSearchParams(location.search).get('instituicao'))
+    const restored = available.find(item => item.id === previous)
+    setInstitutions(available)
+    if (restored) setInstitution(restored)
+    else if (available.length === 1) choose(available[0])
+  }
+
+  function choose(item: Institution) {
+    history.replaceState(null, '', '?instituicao=' + item.id)
+    setInstitution(item)
+  }
+
+  useEffect(() => {
+    async function restore() {
+      try {
+        await refresh()
+        await loadInstitutions()
+      } catch (failure) {
+        if (!(failure instanceof HttpError && failure.status === 401)) {
+          setError(failure instanceof Error ? failure.message : 'Não foi possível restaurar a sessão.')
+        }
+      } finally {
+        setPending(false)
+      }
+    }
+    void restore()
+  }, [])
+
+  async function enter(event: FormEvent) {
+    event.preventDefault()
+    if (pending) return
+    setPending(true)
+    setError('')
+    try {
+      await login(email, password)
+      setPassword('')
+      await loadInstitutions()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Não foi possível entrar.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  function closeSession(message = '', clearLocation = false) {
+    if (clearLocation) history.replaceState(null, '', '/')
+    setInstitutions(null)
+    setInstitution(undefined)
+    setError(message)
+  }
+
+  async function exit() {
+    if (pending) return
+    setPending(true)
+    setError('')
+    try {
+      await logout()
+      closeSession('', true)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Não foi possível sair. Tente novamente.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const switchInstitution = institutions && institutions.length > 1 ? () => {
+    history.replaceState(null, '', '/')
+    setInstitution(undefined)
+    setError('')
+  } : undefined
+  const header = (assessmentBusy = false) => <Header institution={institution?.name} onSwitch={switchInstitution}
+    onLogout={institutions ? () => void exit() : undefined} busy={pending || assessmentBusy} />
+
+  if (institution) return <>
+    {error && <div className="frame"><p className="error" role="alert">{error}</p></div>}
+    <AssessmentApp key={institution.id} tenant={institution.id} request={institutionRequest(institution.id)}
+      header={header} onSessionEnded={closeSession} />
+  </>
+
+  return <>
+    {header()}
+    <main className="frame">
+      {error && <p className="error" role="alert">{error}</p>}
+      {institutions ? <>
+        <h1>Selecionar instituição</h1>
+        {institutions.length === 0 && <p>Você não tem vínculos ativos.</p>}
+        {institutions.map(item => <button className="station-row" key={item.id} disabled={pending}
+          onClick={() => choose(item)}><strong>{item.name}</strong><span>Selecionar</span></button>)}
+      </> : <>
+        <h1>Acesso do avaliador</h1>
+        <form className="panel login" onSubmit={enter}>
+          <label>E-mail<input type="email" autoComplete="username" value={email} required maxLength={320}
+            disabled={pending} onChange={event => setEmail(event.target.value)} /></label>
+          <label>Senha<input type="password" autoComplete="current-password" value={password} required maxLength={256}
+            disabled={pending} onChange={event => setPassword(event.target.value)} /></label>
+          <button className="primary" disabled={pending}>{pending ? 'Aguarde…' : 'Entrar'}</button>
+        </form>
+      </>}
+    </main>
+  </>
+}
+
+const authenticated = import.meta.env.MODE === 'authenticated'
+createRoot(document.getElementById('root')!).render(authenticated
+  ? <AuthenticatedApp />
+  : <AssessmentApp request={demoRequest}
+      header={() => <Header home />} />)
