@@ -1172,6 +1172,144 @@ paths:
           description: Sessão inválida ou expirada
         '404':
           description: Instituição indisponível
+  /institutions/{tenant}/stations/{station}/assessments/{student}/notes:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    put:
+      summary: Registrar ou atualizar observação textual do rascunho da avaliação
+      security:
+      - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotesInput'
+      responses:
+        '200':
+          description: Avaliação atualizada com observação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '401':
+          description: Sessão inválida ou expirada
+        '409':
+          description: Avaliação finalizada, prova fechada ou revisão divergente
+        '422':
+          description: Observação excede limite permitido
+  /institutions/{tenant}/management/report-policy:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    get:
+      summary: Consultar política institucional de visibilidade dos relatórios
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Política atual da instituição
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportPolicy'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição indisponível
+    put:
+      summary: Atualizar política institucional de visibilidade dos relatórios
+      security:
+      - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportPolicyInput'
+      responses:
+        '200':
+          description: Política salva e auditada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportPolicy'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição indisponível
+  /institutions/{tenant}/management/exams/{id}/collective-report:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: Consultar relatório coletivo da prova (denominadores e médias sem rascunhos)
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Indicadores agregados da prova, estações e critérios
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectiveReport'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Prova indisponível
+  /institutions/{tenant}/management/students/{student}/history:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Student'
+    get:
+      summary: Consultar histórico individual de provas e resultados do estudante
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Histórico consolidado por prova e estação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentHistoryView'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Estudante indisponível
+  /institutions/{tenant}/management/exams/{id}/students/{student}/report.pdf:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    - $ref: '#/components/parameters/Student'
+    get:
+      summary: Emitir relatório individual em PDF respeitando a política institucional
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Documento PDF gerado a partir dos dados versionados
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Prova ou estudante indisponível
+        '409':
+          description: Prova ainda não encerrada
 components:
   securitySchemes:
     demo:
@@ -1383,6 +1521,53 @@ components:
         studentId: { type: integer, nullable: true }
         details: { type: object }
         occurredAt: { type: string, format: date-time }
+    NotesInput:
+      type: object
+      properties:
+        notes: { type: string, nullable: true, maxLength: 2000 }
+        revision: { type: integer, minimum: 0 }
+    ReportPolicyInput:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+    ReportPolicy:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+        updatedBy: { type: string, format: uuid, nullable: true }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    CollectiveReport:
+      type: object
+      required: [examId, examTitle, examStatus, eligibleStudents, completeStudents, completionRatePercent, distribution, stations]
+      properties:
+        examId: { type: integer }
+        examTitle: { type: string }
+        examStatus: { type: string }
+        eligibleStudents: { type: integer }
+        completeStudents: { type: integer }
+        incompleteStudents: { type: integer }
+        absentStudents: { type: integer }
+        completionRatePercent: { type: number }
+        averageFinalScore: { type: number, nullable: true }
+        minFinalScore: { type: number, nullable: true }
+        maxFinalScore: { type: number, nullable: true }
+        distribution: { type: array, items: { type: object } }
+        stations: { type: array, items: { type: object } }
+    StudentHistoryView:
+      type: object
+      required: [studentId, name, registration, code, exams]
+      properties:
+        studentId: { type: integer }
+        name: { type: string }
+        registration: { type: string }
+        code: { type: string }
+        exams: { type: array, items: { type: object } }
     Answer:
       type: object
       required:
@@ -1853,6 +2038,53 @@ components:
         studentId: { type: integer, nullable: true }
         details: { type: object }
         occurredAt: { type: string, format: date-time }
+    NotesInput:
+      type: object
+      properties:
+        notes: { type: string, nullable: true, maxLength: 2000 }
+        revision: { type: integer, minimum: 0 }
+    ReportPolicyInput:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+    ReportPolicy:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+        updatedBy: { type: string, format: uuid, nullable: true }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    CollectiveReport:
+      type: object
+      required: [examId, examTitle, examStatus, eligibleStudents, completeStudents, completionRatePercent, distribution, stations]
+      properties:
+        examId: { type: integer }
+        examTitle: { type: string }
+        examStatus: { type: string }
+        eligibleStudents: { type: integer }
+        completeStudents: { type: integer }
+        incompleteStudents: { type: integer }
+        absentStudents: { type: integer }
+        completionRatePercent: { type: number }
+        averageFinalScore: { type: number, nullable: true }
+        minFinalScore: { type: number, nullable: true }
+        maxFinalScore: { type: number, nullable: true }
+        distribution: { type: array, items: { type: object } }
+        stations: { type: array, items: { type: object } }
+    StudentHistoryView:
+      type: object
+      required: [studentId, name, registration, code, exams]
+      properties:
+        studentId: { type: integer }
+        name: { type: string }
+        registration: { type: string }
+        code: { type: string }
+        exams: { type: array, items: { type: object } }
     FinalizationInput:
       type: object
       required:
@@ -1926,6 +2158,53 @@ components:
         studentId: { type: integer, nullable: true }
         details: { type: object }
         occurredAt: { type: string, format: date-time }
+    NotesInput:
+      type: object
+      properties:
+        notes: { type: string, nullable: true, maxLength: 2000 }
+        revision: { type: integer, minimum: 0 }
+    ReportPolicyInput:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+    ReportPolicy:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+        updatedBy: { type: string, format: uuid, nullable: true }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    CollectiveReport:
+      type: object
+      required: [examId, examTitle, examStatus, eligibleStudents, completeStudents, completionRatePercent, distribution, stations]
+      properties:
+        examId: { type: integer }
+        examTitle: { type: string }
+        examStatus: { type: string }
+        eligibleStudents: { type: integer }
+        completeStudents: { type: integer }
+        incompleteStudents: { type: integer }
+        absentStudents: { type: integer }
+        completionRatePercent: { type: number }
+        averageFinalScore: { type: number, nullable: true }
+        minFinalScore: { type: number, nullable: true }
+        maxFinalScore: { type: number, nullable: true }
+        distribution: { type: array, items: { type: object } }
+        stations: { type: array, items: { type: object } }
+    StudentHistoryView:
+      type: object
+      required: [studentId, name, registration, code, exams]
+      properties:
+        studentId: { type: integer }
+        name: { type: string }
+        registration: { type: string }
+        code: { type: string }
+        exams: { type: array, items: { type: object } }
     RevisionedAnswer:
       type: object
       required:
@@ -2002,3 +2281,50 @@ components:
         studentId: { type: integer, nullable: true }
         details: { type: object }
         occurredAt: { type: string, format: date-time }
+    NotesInput:
+      type: object
+      properties:
+        notes: { type: string, nullable: true, maxLength: 2000 }
+        revision: { type: integer, minimum: 0 }
+    ReportPolicyInput:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+    ReportPolicy:
+      type: object
+      required: [showCriteria, showWeights, showObservations]
+      properties:
+        showCriteria: { type: boolean }
+        showWeights: { type: boolean }
+        showObservations: { type: boolean }
+        updatedBy: { type: string, format: uuid, nullable: true }
+        updatedAt: { type: string, format: date-time, nullable: true }
+    CollectiveReport:
+      type: object
+      required: [examId, examTitle, examStatus, eligibleStudents, completeStudents, completionRatePercent, distribution, stations]
+      properties:
+        examId: { type: integer }
+        examTitle: { type: string }
+        examStatus: { type: string }
+        eligibleStudents: { type: integer }
+        completeStudents: { type: integer }
+        incompleteStudents: { type: integer }
+        absentStudents: { type: integer }
+        completionRatePercent: { type: number }
+        averageFinalScore: { type: number, nullable: true }
+        minFinalScore: { type: number, nullable: true }
+        maxFinalScore: { type: number, nullable: true }
+        distribution: { type: array, items: { type: object } }
+        stations: { type: array, items: { type: object } }
+    StudentHistoryView:
+      type: object
+      required: [studentId, name, registration, code, exams]
+      properties:
+        studentId: { type: integer }
+        name: { type: string }
+        registration: { type: string }
+        code: { type: string }
+        exams: { type: array, items: { type: object } }

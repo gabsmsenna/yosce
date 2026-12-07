@@ -10,6 +10,7 @@
 | [Terceira fatia do backlog](docs/backlog-terceira-fatia.md) | Cadastro, checklist publicado e abertura de prova pela coordenação. | Implementada para demonstração local |
 | [Quarta fatia do backlog](docs/backlog-quarta-fatia.md) | Rascunho offline, sincronização e proteção contra conflito. | Implementada para demonstração local |
 | [Quinta fatia do backlog](docs/backlog-quinta-fatia.md) | Encerramento, reconciliação, consolidação ponderada, retificação, publicação, CSV e auditoria. | Implementada para demonstração local |
+| [Sexta fatia do backlog](docs/backlog-sexta-fatia.md) | Política de visibilidade, observações da avaliação, relatório coletivo, histórico individual e emissão de PDF. | Implementada para demonstração local |
 
 A pasta [assets/docs](assets/docs) preserva o [PRD em Word](assets/docs/PRD_MVP_OSCE_v0.1.docx), a [especificação em Word](assets/docs/Especificacao_Requisitos_MVP_OSCE_v0.1.docx) e o SAD entregue em [Word](assets/docs/SAD_MVP_OSCE_v1.0.docx) e [Markdown](assets/docs/SAD_MVP_OSCE_v1.0.md). Use os arquivos desta pasta para consultar e evoluir a documentação no projeto. O SAD registra os detalhes que ainda exigem homologação.
 

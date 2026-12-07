@@ -133,3 +133,8 @@ export async function signedText(path: string): Promise<string> {
   const response = await signedResponse(path, 'GET')
   return response.text()
 }
+
+export async function signedBlob(path: string): Promise<Blob> {
+  const response = await signedResponse(path, 'GET')
+  return response.blob()
+}

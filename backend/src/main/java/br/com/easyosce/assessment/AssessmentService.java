@@ -29,14 +29,14 @@ public class AssessmentService {
     record Student(long id, String registration, String name) {}
     record Option(int id, String label, BigDecimal points) {}
     record Criterion(int position, String label, List<Option> options) {}
-    record Submission(Long examinerId, OffsetDateTime finalizedAt, BigDecimal score, long revision) {}
+    record Submission(Long examinerId, OffsetDateTime finalizedAt, BigDecimal score, long revision, String notes) {}
     record DraftChange(Long baseRevision, int position, int optionId) {}
     record AppliedChange(long baseRevision, int position, int optionId, long appliedRevision) {}
     record Acknowledgement(long revision) {}
     record FinalizedSummary(long stationId, long studentId, String stationTitle, String examTitle,
                             OffsetDateTime finalizedAt) {}
     record View(Station station, Student student, List<Criterion> criteria, Map<Integer, Integer> answers,
-                OffsetDateTime finalizedAt, BigDecimal score, long revision) {}
+                OffsetDateTime finalizedAt, BigDecimal score, long revision, String notes) {}
 
     List<Station> stations(long tenant, long examiner) {
         return db.sql(STATION_DETAILS + """
@@ -132,7 +132,7 @@ public class AssessmentService {
 
     View readAuthenticated(long tenant, long examiner, long stationId, long studentId) {
         Optional<Submission> finalized = db.sql("""
-            select examiner_id, finalized_at, score, revision from assessment
+            select examiner_id, finalized_at, score, revision, notes from assessment
             where tenant_id = ? and station_id = ? and student_id = ? and finalized_at is not null
             """).params(tenant, stationId, studentId).query(Submission.class).optional();
         if (finalized.isEmpty()) return read(tenant, examiner, stationId, studentId);
@@ -155,6 +155,25 @@ public class AssessmentService {
         requireDraft(submission);
         requireRevision(submission, revision);
         Submission saved = writeAnswer(tenant, station, studentId, position, option);
+        return view(tenant, station, studentId, saved);
+    }
+
+    @Transactional
+    public View saveNotes(long tenant, long examiner, long stationId, long studentId, String notes, Long revision) {
+        Station station = station(tenant, examiner, stationId);
+        requireOpen(station);
+        Submission submission = submission(tenant, examiner, stationId, studentId, true);
+        requireDraft(submission);
+        requireRevision(submission, revision);
+        String cleaned = notes == null || notes.isBlank() ? null : notes.strip();
+        if (cleaned != null && cleaned.length() > 2000) {
+            throw AssessmentFailure.invalid("A observação deve ter no máximo 2000 caracteres.");
+        }
+        Submission saved = db.sql("""
+            update assessment set notes = ?, revision = revision + 1
+            where tenant_id = ? and station_id = ? and student_id = ?
+            returning examiner_id, finalized_at, score, revision, notes
+            """).params(cleaned, tenant, stationId, studentId).query(Submission.class).single();
         return view(tenant, station, studentId, saved);
     }
 
@@ -208,7 +227,7 @@ public class AssessmentService {
             """).params(tenant, stationId, studentId, station.checklistId(), position, option).update();
         return db.sql("""
             update assessment set revision = revision + 1 where tenant_id = ? and station_id = ? and student_id = ?
-            returning examiner_id, finalized_at, score, revision
+            returning examiner_id, finalized_at, score, revision, notes
             """).params(tenant, stationId, studentId).query(Submission.class).single();
     }
 
@@ -231,9 +250,10 @@ public class AssessmentService {
         Submission finalRecord = db.sql("""
             update assessment set score = ?, finalized_at = current_timestamp
             where tenant_id = ? and station_id = ? and student_id = ?
-            returning examiner_id, finalized_at, score, revision
+            returning examiner_id, finalized_at, score, revision, notes
             """).params(score, tenant, stationId, studentId).query(Submission.class).single();
-        return new View(station, draft.student(), draft.criteria(), draft.answers(), finalRecord.finalizedAt(), score, finalRecord.revision());
+        return new View(station, draft.student(), draft.criteria(), draft.answers(), finalRecord.finalizedAt(), score,
+            finalRecord.revision(), finalRecord.notes());
     }
 
     private Station station(long tenant, long examiner, long id) {
@@ -257,7 +277,7 @@ public class AssessmentService {
 
     private Optional<Submission> findSubmission(long tenant, long examiner, long station, long student, boolean lock) {
         String query = """
-            select examiner_id, finalized_at, score, revision from assessment
+            select examiner_id, finalized_at, score, revision, notes from assessment
             where tenant_id = ? and station_id = ? and student_id = ? and examiner_id = ?
             """;
         return db.sql(lock ? query + " for update" : query)
@@ -283,7 +303,7 @@ public class AssessmentService {
                 Map.entry(rs.getInt("position"), rs.getInt("option_id"))).list()
             .forEach(answer -> answers.put(answer.getKey(), answer.getValue()));
         return new View(station, student(tenant, station.id(), studentId), withOptions, answers,
-            submission.finalizedAt(), submission.score(), submission.revision());
+            submission.finalizedAt(), submission.score(), submission.revision(), submission.notes());
     }
 
     private static void requireOpen(Station station) {

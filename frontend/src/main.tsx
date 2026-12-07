@@ -168,6 +168,11 @@ function AssessmentApp({
   const [saveFailed, setSaveFailed] = useState(false)
   const [consultationCode, setConsultationCode] = useState('')
   const [consultationResults, setConsultationResults] = useState<FinalizedAssessment[]>()
+  const [notesDraft, setNotesDraft] = useState('')
+
+  useEffect(() => {
+    setNotesDraft(assessment?.notes ?? '')
+  }, [assessment?.station.id, assessment?.student.id, assessment?.notes])
 
   async function run(label: string, work: () => Promise<void>, onFailure?: () => void) {
     setPending(label)
@@ -407,6 +412,19 @@ function AssessmentApp({
   }
 
   const blockedFinalization = saveFailed || Boolean(prepared && (!connected || remaining || syncing || conflict || expired))
+
+  function saveNotes() {
+    if (!assessment || !scope || pending || finalized || closed) return
+    const path = assessmentPath(assessment.station.id, assessment.student.id)
+    void run('Salvando observação…', async () => {
+      const saved = await request<Assessment>(path + '/notes', 'PUT', {
+        notes: notesDraft,
+        revision: assessment.revision,
+      })
+      await adoptServer(saved)
+      setSaveFailed(false)
+    })
+  }
 
   function finalize() {
     if (!assessment || pending || blockedFinalization) return
@@ -999,6 +1017,50 @@ function AssessmentApp({
                 )
               })}
             </div>
+
+            {scope && (!finalized && !closed ? (
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base">Observações da avaliação (opcional)</CardTitle>
+                  <CardDescription>
+                    Comentário clínico para conferência e devolutiva, sujeito à política institucional de visibilidade.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <textarea
+                    aria-label="Observações da avaliação"
+                    rows={3}
+                    maxLength={2000}
+                    disabled={busy || confirming || conflict || expired || !connected}
+                    value={notesDraft}
+                    onChange={e => setNotesDraft(e.target.value)}
+                    placeholder="Registre observações relevantes sobre o desempenho do estudante..."
+                    className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary/20 disabled:cursor-not-allowed disabled:bg-zinc-50"
+                  />
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs text-muted-foreground">{notesDraft.length} / 2000</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || confirming || conflict || expired || !connected || notesDraft === (assessment.notes ?? '')}
+                      onClick={saveNotes}
+                    >
+                      Salvar observação
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : assessment.notes ? (
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">Observações do examinador</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="whitespace-pre-wrap text-sm text-foreground">{assessment.notes}</p>
+                </CardContent>
+              </Card>
+            ) : null)}
 
             {finalized && (
               <div className="flex justify-end pt-2">

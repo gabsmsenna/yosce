@@ -4,7 +4,7 @@ export type Station = {
   id: number
   title: string
   examTitle: string
-  status: 'OPEN' | 'PREPARATION' | 'CLOSED'
+  status: 'OPEN' | 'PREPARATION' | 'CLOSED' | 'PUBLISHED'
   version: number
 }
 
@@ -18,6 +18,7 @@ export type Assessment = {
   finalizedAt: string | null
   score: number | null
   revision: number
+  notes?: string | null
 }
 
 export type ApiRequest = <T>(path: string, method?: string, payload?: object) => Promise<T>

@@ -3,8 +3,10 @@ import type { FormEvent } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Download,
+  FileDown,
   History,
   Lock,
   Pencil,
@@ -12,7 +14,7 @@ import {
   Send,
   UserX,
 } from 'lucide-react'
-import { HttpError, signedRequest, signedText } from './session'
+import { HttpError, signedBlob, signedRequest, signedText } from './session'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -108,6 +110,41 @@ type AuditEvent = {
   details: Record<string, unknown>
   occurredAt: string
 }
+type DistributionBucket = { label: string; count: number }
+type CriterionPerformance = {
+  position: number
+  label: string
+  denominator: number
+  averagePoints: number | null
+  maxPoints: number
+  averagePercent: number | null
+}
+type StationPerformance = {
+  stationId: number
+  title: string
+  weight: number
+  expectedCount: number
+  finalizedCount: number
+  averageScore: number | null
+  minScore: number | null
+  maxScore: number | null
+  criteria: CriterionPerformance[]
+}
+type CollectiveReport = {
+  examId: number
+  examTitle: string
+  examStatus: ExamStatus
+  eligibleStudents: number
+  completeStudents: number
+  incompleteStudents: number
+  absentStudents: number
+  completionRatePercent: number
+  averageFinalScore: number | null
+  minFinalScore: number | null
+  maxFinalScore: number | null
+  distribution: DistributionBucket[]
+  stations: StationPerformance[]
+}
 
 const formatScore = (value: number | null) =>
   value === null ? '—' : value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -142,6 +179,8 @@ const auditLabel: Record<string, string> = {
   ASSESSMENT_RECTIFIED: 'Avaliação retificada',
   EXAM_PUBLISHED: 'Resultados publicados',
   RESULTS_EXPORTED_CSV: 'CSV exportado',
+  REPORT_POLICY_UPDATED: 'Política de relatórios atualizada',
+  INDIVIDUAL_REPORT_PDF_EXPORTED: 'PDF individual emitido',
 }
 
 export default function ExamResults({
@@ -157,6 +196,7 @@ export default function ExamResults({
 }) {
   const base = `/institutions/${tenant}/management`
   const [view, setView] = useState<ExamResultsView>()
+  const [collective, setCollective] = useState<CollectiveReport>()
   const [audit, setAudit] = useState<AuditEvent[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -186,11 +226,13 @@ export default function ExamResults({
     setBusy(true)
     setError('')
     try {
-      const [resultsData, auditData] = await Promise.all([
+      const [resultsData, collectiveData, auditData] = await Promise.all([
         signedRequest<ExamResultsView>(`${base}/exams/${exam.id}/results`),
+        signedRequest<CollectiveReport>(`${base}/exams/${exam.id}/collective-report`),
         signedRequest<AuditEvent[]>(`${base}/audit-log?examId=${exam.id}`),
       ])
       setView(resultsData)
+      setCollective(collectiveData)
       setAudit(auditData)
       onExamUpdated(resultsData.exam)
     } catch (failure) {
@@ -233,6 +275,30 @@ export default function ExamResults({
       onExamUpdated(published.exam)
       const latest = published.publications[0]?.version
       setNotice(`Resultados publicados (versão ${latest ?? 1}).`)
+      const auditData = await signedRequest<AuditEvent[]>(`${base}/audit-log?examId=${exam.id}`)
+      setAudit(auditData)
+    } catch (failure) {
+      handleError(failure)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleExportPdf(studentId: number) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const blob = await signedBlob(`${base}/exams/${exam.id}/students/${studentId}/report.pdf`)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `relatorio-prova-${exam.id}-estudante-${studentId}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      setNotice('Relatório individual em PDF emitido.')
       const auditData = await signedRequest<AuditEvent[]>(`${base}/audit-log?examId=${exam.id}`)
       setAudit(auditData)
     } catch (failure) {
@@ -461,6 +527,9 @@ export default function ExamResults({
                       {station.title} <span className="normal-case">(peso {station.weight})</span>
                     </th>
                   ))}
+                  {(view.exam.status === 'CLOSED' || view.exam.status === 'PUBLISHED') && (
+                    <th className="px-4 py-3 font-medium">Relatório</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border bg-card">
@@ -552,6 +621,20 @@ export default function ExamResults({
                           </td>
                         )
                       })}
+                      {(view.exam.status === 'CLOSED' || view.exam.status === 'PUBLISHED') && (
+                        <td className="px-4 py-3 align-top">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 px-2.5 text-xs"
+                            disabled={busy}
+                            onClick={() => void handleExportPdf(student.studentId)}
+                          >
+                            <FileDown className="size-3.5" />
+                            PDF
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   )
                 })}
@@ -691,6 +774,104 @@ export default function ExamResults({
           )}
         </CardContent>
       </Card>
+
+      {collective && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="size-4" />
+              Relatório coletivo da prova
+            </CardTitle>
+            <CardDescription>
+              Indicadores agregados calculados exclusivamente sobre avaliações finalizadas (rascunhos e ausências não entram nas médias).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
+                <div className="text-xs text-muted-foreground">Conclusão</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
+                  {formatScore(collective.completionRatePercent)}%
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {collective.completeStudents} de {collective.eligibleStudents} estudante(s)
+                </div>
+              </div>
+              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
+                <div className="text-xs text-muted-foreground">Média final</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
+                  {formatScore(collective.averageFinalScore)}
+                </div>
+                <div className="text-xs text-muted-foreground">n = {collective.completeStudents}</div>
+              </div>
+              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
+                <div className="text-xs text-muted-foreground">Menor nota</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
+                  {formatScore(collective.minFinalScore)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
+                <div className="text-xs text-muted-foreground">Maior nota</div>
+                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
+                  {formatScore(collective.maxFinalScore)}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Distribuição de notas finais (n = {collective.completeStudents})
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {collective.distribution.map(bucket => (
+                  <Badge key={bucket.label} variant="outline" className="font-mono text-xs">
+                    {bucket.label}: {bucket.count}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Desempenho por estação e critério
+              </h3>
+              {collective.stations.map(st => (
+                <div key={st.stationId} className="space-y-2 rounded-lg border border-border p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-foreground">
+                      {st.title} <span className="text-xs text-muted-foreground">(peso {st.weight})</span>
+                    </span>
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <Badge variant="secondary">
+                        Finalizadas: {st.finalizedCount} / {st.expectedCount}
+                      </Badge>
+                      <Badge variant="outline" className="font-mono">
+                        Média: {formatScore(st.averageScore)}
+                      </Badge>
+                    </div>
+                  </div>
+                  {st.criteria.length > 0 && (
+                    <ul className="divide-y divide-border rounded border border-border bg-zinc-50/50 text-xs">
+                      {st.criteria.map(c => (
+                        <li key={c.position} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                          <span className="text-foreground">
+                            {c.position}. {c.label}
+                          </span>
+                          <span className="font-mono text-muted-foreground">
+                            {c.denominator > 0
+                              ? `${formatScore(c.averagePoints)} / ${formatScore(c.maxPoints)} pt (${formatScore(c.averagePercent)}% · n=${c.denominator})`
+                              : 'Sem finalizações (n=0)'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

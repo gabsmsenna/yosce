@@ -7,12 +7,14 @@ import {
   ClipboardList,
   FileText,
   GraduationCap,
+  History,
   Loader2,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Send,
+  ShieldCheck,
   Trash2,
   Users,
 } from 'lucide-react'
@@ -53,7 +55,41 @@ type Overview = {
   exams: Exam[]
   stations: Station[]
 }
-type Tab = 'Estudantes' | 'Checklists' | 'Provas'
+type Tab = 'Estudantes' | 'Checklists' | 'Provas' | 'Política'
+type ReportPolicy = {
+  showCriteria: boolean
+  showWeights: boolean
+  showObservations: boolean
+  updatedBy: string | null
+  updatedAt: string | null
+}
+type StudentStationHistory = {
+  stationId: number
+  stationTitle: string
+  weight: number
+  checklistId: number
+  checklistVersion: number
+  status: string
+  score: number | null
+  finalizedAt: string | null
+}
+type StudentExamHistoryEntry = {
+  examId: number
+  examTitle: string
+  examStatus: 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED'
+  publishedVersion: number | null
+  publishedAt: string | null
+  studentStatus: 'COMPLETE' | 'INCOMPLETE' | 'ABSENT'
+  finalScore: number | null
+  stations: StudentStationHistory[]
+}
+type StudentHistoryView = {
+  studentId: number
+  name: string
+  registration: string
+  code: string
+  exams: StudentExamHistoryEntry[]
+}
 type Save = <T>(path: string, method: 'POST' | 'PUT', body?: object) => Promise<T>
 
 const examStatus = {
@@ -190,6 +226,10 @@ export default function Management({
               <ClipboardList className="size-4" />
               Provas
             </TabsTrigger>
+            <TabsTrigger value="Política" disabled={pending} className="flex-1 sm:flex-initial">
+              <ShieldCheck className="size-4" />
+              Política
+            </TabsTrigger>
           </TabsList>
 
           {!data && pending && (
@@ -215,10 +255,12 @@ export default function Management({
             <>
               <TabsContent value="Estudantes">
                 <Students
+                  tenant={tenant}
                   data={data.students}
                   pending={pending}
                   save={save}
                   perform={perform}
+                  onSessionEnded={onSessionEnded}
                   update={student =>
                     setData(current => current && { ...current, students: [...current.students, student] })
                   }
@@ -271,6 +313,16 @@ export default function Management({
                   }
                 />
               </TabsContent>
+
+              <TabsContent value="Política">
+                <ReportPolicySettings
+                  tenant={tenant}
+                  pending={pending}
+                  save={save}
+                  perform={perform}
+                  onSessionEnded={onSessionEnded}
+                />
+              </TabsContent>
             </>
           )}
         </Tabs>
@@ -286,15 +338,35 @@ type Actions = {
 }
 
 function Students({
+  tenant,
   data,
   pending,
   save,
   perform,
+  onSessionEnded,
   update,
-}: Actions & { data: Student[]; update: (value: Student) => void }) {
+}: Actions & {
+  tenant: number
+  data: Student[]
+  onSessionEnded: (message: string) => void
+  update: (value: Student) => void
+}) {
   const [name, setName] = useState('')
   const [registration, setRegistration] = useState('')
   const [created, setCreated] = useState<Student>()
+  const [history, setHistory] = useState<StudentHistoryView>()
+  const [loadingHistory, setLoadingHistory] = useState(false)
+
+  async function loadHistory(studentId: number) {
+    setLoadingHistory(true)
+    try {
+      setHistory(await signedRequest<StudentHistoryView>(`/institutions/${tenant}/management/students/${studentId}/history`))
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) onSessionEnded(failure.message)
+    } finally {
+      setLoadingHistory(false)
+    }
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -379,9 +451,20 @@ function Students({
                   <div className="truncate text-sm font-medium text-foreground">{student.name}</div>
                   <div className="text-xs text-muted-foreground">Matrícula {student.registration}</div>
                 </div>
-                <code className="rounded-md border border-border bg-zinc-50 px-2.5 py-1 font-mono text-xs text-foreground">
-                  {student.code}
-                </code>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="rounded-md border border-border bg-zinc-50 px-2.5 py-1 font-mono text-xs text-foreground">
+                    {student.code}
+                  </code>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pending || loadingHistory}
+                    onClick={() => void loadHistory(student.id)}
+                  >
+                    <History className="size-3.5" />
+                    Histórico
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -393,7 +476,173 @@ function Students({
           </Card>
         )}
       </div>
+
+      {history && (
+        <Card>
+          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+            <div>
+              <CardTitle className="text-base">
+                Histórico individual — {history.name}
+              </CardTitle>
+              <CardDescription>
+                Matrícula {history.registration} · {history.exams.length} prova(s) registrada(s)
+              </CardDescription>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => setHistory(undefined)}>
+              Fechar
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {history.exams.length > 0 ? (
+              history.exams.map(entry => (
+                <div key={entry.examId} className="space-y-2 rounded-lg border border-border p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-foreground">{entry.examTitle}</span>
+                      <Badge variant={examBadgeVariant[entry.examStatus]}>{examStatus[entry.examStatus]}</Badge>
+                      {entry.publishedVersion !== null && (
+                        <Badge variant="outline">Publicação v{entry.publishedVersion}</Badge>
+                      )}
+                    </div>
+                    <span className="font-mono text-sm font-semibold text-foreground">
+                      Nota final:{' '}
+                      {entry.finalScore !== null
+                        ? entry.finalScore.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                        : '—'}
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-border rounded border border-border bg-zinc-50/50 text-xs">
+                    {entry.stations.map(st => (
+                      <li key={st.stationId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <span>
+                          {st.stationTitle} (checklist v{st.checklistVersion} · peso {st.weight})
+                        </span>
+                        <span className="font-mono">
+                          {st.score !== null
+                            ? st.score.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                            : st.status}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground">Este estudante ainda não participou de nenhuma prova.</p>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
+  )
+}
+
+function ReportPolicySettings({
+  tenant,
+  pending,
+  save,
+  perform,
+  onSessionEnded,
+}: Actions & { tenant: number; onSessionEnded: (message: string) => void }) {
+  const [policy, setPolicy] = useState<ReportPolicy>()
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    setLoading(true)
+    void signedRequest<ReportPolicy>(`/institutions/${tenant}/management/report-policy`)
+      .then(setPolicy)
+      .catch(failure => {
+        if (failure instanceof HttpError && failure.status === 401) onSessionEnded(failure.message)
+      })
+      .finally(() => setLoading(false))
+  }, [tenant])
+
+  if (loading || !policy) {
+    return (
+      <Card>
+        <CardContent className="py-6 text-sm text-muted-foreground">Carregando política institucional…</CardContent>
+      </Card>
+    )
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!policy) return
+    void perform(
+      () =>
+        save<ReportPolicy>('/report-policy', 'PUT', {
+          showCriteria: policy.showCriteria,
+          showWeights: policy.showWeights,
+          showObservations: policy.showObservations,
+        }),
+      setPolicy,
+      'Política de visibilidade atualizada e auditada.',
+    )
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Política institucional de relatórios</CardTitle>
+        <CardDescription>
+          Defina quais informações são exibidas na emissão do relatório individual em PDF entregue ao estudante. Toda alteração é registrada na trilha de auditoria.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit}>
+          <fieldset disabled={pending} className="space-y-4">
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5">
+              <input
+                type="checkbox"
+                checked={policy.showCriteria}
+                onChange={e => setPolicy({ ...policy, showCriteria: e.target.checked })}
+                className="mt-0.5 size-4"
+              />
+              <div>
+                <div className="text-sm font-medium text-foreground">Exibir critérios detalhados</div>
+                <div className="text-xs text-muted-foreground">
+                  Inclui cada critério do checklist e a pontuação obtida por item no PDF individual.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5">
+              <input
+                type="checkbox"
+                checked={policy.showWeights}
+                onChange={e => setPolicy({ ...policy, showWeights: e.target.checked })}
+                className="mt-0.5 size-4"
+              />
+              <div>
+                <div className="text-sm font-medium text-foreground">Exibir pesos das estações</div>
+                <div className="text-xs text-muted-foreground">
+                  Mostra o peso configurado de cada estação no cabeçalho do relatório.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5">
+              <input
+                type="checkbox"
+                checked={policy.showObservations}
+                onChange={e => setPolicy({ ...policy, showObservations: e.target.checked })}
+                className="mt-0.5 size-4"
+              />
+              <div>
+                <div className="text-sm font-medium text-foreground">Exibir observações do examinador</div>
+                <div className="text-xs text-muted-foreground">
+                  Inclui o comentário textual registrado pelo avaliador em cada estação.
+                </div>
+              </div>
+            </label>
+
+            <div className="flex justify-end">
+              <Button type="submit">Salvar política</Button>
+            </div>
+          </fieldset>
+        </form>
+      </CardContent>
+    </Card>
   )
 }
 

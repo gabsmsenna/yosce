@@ -67,6 +67,23 @@ public class ResultCalculatorTest {
         requireEquals("' =CMD", CsvSafety.text(" =CMD"), "leading whitespace + formula");
         requireEquals("", CsvSafety.score(null), "null score must be empty string");
         requireEquals("0.00", CsvSafety.score(BigDecimal.ZERO), "zero score must be 0.00");
+
+        // 7. Collective average & deterministic PDF 1.4 writer
+        requireEquals(new BigDecimal("7.50"), ExamReportsService.average(List.of(
+            new BigDecimal("7.00"), new BigDecimal("8.00")
+        )), "average 7 and 8");
+        if (ExamReportsService.average(List.of()) != null) {
+            throw new AssertionError("Empty average must be null");
+        }
+        SimplePdfWriter writer = new SimplePdfWriter();
+        writer.heading("Relatorio OSCE");
+        writer.line("Nota: 7,50 / 10,00 (teste)");
+        byte[] pdfBytes = writer.toBytes();
+        String pdfText = new String(pdfBytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+        if (!pdfText.startsWith("%PDF-1.4") || !pdfText.contains("%%EOF") || !pdfText.contains("Relatorio OSCE")) {
+            throw new AssertionError("Generated PDF missing required PDF 1.4 markers or text");
+        }
+
         System.out.println("OK: ResultCalculatorTest passed all assertions.");
     }
 

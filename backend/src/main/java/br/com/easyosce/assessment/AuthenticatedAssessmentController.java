@@ -83,6 +83,16 @@ class AuthenticatedAssessmentController {
             assessments.save(tenant, examiner, station, student, position, answer.optionId(), answer.revision()));
     }
 
+    record Notes(String notes, Long revision) {}
+
+    @PutMapping(ASSESSMENT + "/notes")
+    AssessmentService.View saveNotes(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                     @PathVariable long station, @PathVariable long student,
+                                     @RequestBody Notes body) {
+        return access.within(jwt, tenant, examiner ->
+            assessments.saveNotes(tenant, examiner, station, student, body.notes(), body.revision()));
+    }
+
     @PutMapping(ASSESSMENT + "/draft-operations/{operation}")
     AssessmentService.Acknowledgement sync(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                            @PathVariable long station, @PathVariable long student,
