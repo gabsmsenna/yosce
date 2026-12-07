@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Exercise the local demo API against PostgreSQL without changing the demo student's record."""
 import json
+import os
 import secrets
 import subprocess
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-BASE = "http://127.0.0.1:8080/api/v1/stations"
+BASE = os.environ.get("OSCE_DEMO_API", "http://127.0.0.1:8080") + "/api/v1/stations"
 
 
 def sql(statement):

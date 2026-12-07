@@ -1,3 +1,5 @@
+import { apiFetch, signedRequest } from './session'
+
 export type Station = {
   id: number
   title: string
@@ -17,25 +19,15 @@ export type Assessment = {
   score: number | null
 }
 
-export async function request<T>(path: string, method = 'GET', payload?: object): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch('/api/v1/stations' + path, {
-      method,
-      cache: 'no-store',
-      headers: { 'X-OSCE-Demo': '1', ...(payload && { 'Content-Type': 'application/json' }) },
-      body: payload && JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000),
-    })
-  } catch {
-    throw new Error('Sem confirmação do servidor. Verifique a conexão e tente novamente.')
-  }
-  if (!response.ok) {
-    const problem = await response.json().catch(() => null)
-    throw new Error((response.status < 500 && problem?.detail) ||
-      'Sem confirmação do servidor. Verifique a conexão e tente novamente.')
-  }
+export type ApiRequest = <T>(path: string, method?: string, payload?: object) => Promise<T>
+
+export const demoRequest: ApiRequest = async <T>(path: string, method = 'GET', payload?: object) => {
+  const response = await apiFetch('/stations' + path, method, { 'X-OSCE-Demo': '1' }, payload)
   return response.json() as Promise<T>
+}
+
+export function institutionRequest(tenant: number): ApiRequest {
+  return (path, method, payload) => signedRequest('/institutions/' + tenant + '/stations' + path, method, payload)
 }
 
 export function assessmentPath(station: number, student: number) {

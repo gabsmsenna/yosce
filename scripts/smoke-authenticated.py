@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Verify the local authenticated slice over HTTPS using disposable student records."""
+import base64
+import http.cookiejar
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import uuid
+from http.cookies import SimpleCookie
+from urllib.error import HTTPError
+from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
+
+ORIGIN = "https://localhost:5173"
+PASSWORD = os.environ.get("OSCE_FIXTURE_PASSWORD", "osce-avaliacao-demo")
+SESSION_HEADERS = {"Origin": ORIGIN, "X-OSCE-Intent": "session"}
+
+
+class Client:
+    def __init__(self, cookies=True):
+        ssl_context = ssl.create_default_context(cafile=".local/localhost.crt")
+        handlers = [HTTPSHandler(context=ssl_context)]
+        if cookies:
+            handlers.append(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.http = build_opener(*handlers)
+        self.bearer = None
+        self.claims = None
+
+    def request(self, path, method="GET", body=None, expected=200, headers=None):
+        request_headers = dict(headers or {})
+        if self.bearer and not path.startswith("/auth/"):
+            request_headers["Authorization"] = "Bearer " + self.bearer
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            request_headers["Content-Type"] = "application/json"
+        request = Request(ORIGIN + "/api/v1" + path, data=data, headers=request_headers, method=method)
+        try:
+            response = self.http.open(request, timeout=8)
+        except HTTPError as failure:
+            response = failure
+        with response:
+            payload = response.read()
+            assert response.code == expected, (method, path, response.code, payload)
+            return json.loads(payload) if payload else None, response.headers
+
+    def session(self, action, body=None, expected=200):
+        result, headers = self.request("/auth/" + action, "POST", body, expected, SESSION_HEADERS)
+        if expected == 200:
+            self.bearer = result["accessToken"]
+            claims = self.bearer.split(".")[1]
+            self.claims = json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))
+            assert 0 < self.claims["exp"] - self.claims["iat"] <= 900
+        return headers
+
+
+def sql(source):
+    completed = subprocess.run(
+        ["docker", "compose", "exec", "-T", "postgres", "psql",
+         "-U", "easyosce", "-d", "easyosce", "-v", "ON_ERROR_STOP=1", "-qAt"],
+        input=source, text=True, check=True, capture_output=True,
+    )
+    return completed.stdout.splitlines()
+
+
+def check_database_isolation():
+    assert sql("""
+        set role easyosce_runtime;
+        select rolsuper = false and rolbypassrls = false from pg_roles where rolname = current_user;
+        select count(*) from student;
+        begin;
+        select set_config('osce.tenant_id', '1', true);
+        select min(tenant_id) = 1 and max(tenant_id) = 1 from student;
+        rollback;
+        select count(*) from student;
+        begin;
+        select set_config('osce.tenant_id', '2', true);
+        select min(tenant_id) = 2 and max(tenant_id) = 2 from student;
+        do $$
+        begin
+            begin
+                insert into assessment (tenant_id, station_id, student_id, examiner_id, checklist_id)
+                    values (1, 1, 1, 1, 1);
+                raise exception 'escrita fora do tenant deveria falhar';
+            exception when insufficient_privilege then
+                null;
+            end;
+        end $$;
+        commit;
+        select count(*) from student;
+    """) == ["t", "0", "1", "t", "0", "2", "t", "0"]
+
+
+def check_session():
+    client = Client()
+    credentials = {"email": "avaliador@example.test", "password": PASSWORD}
+    client.request("/institutions", expected=401)
+    client.session("login", {**credentials, "password": "senha incorreta"}, 401)
+    first = client.session("login", credentials)["Set-Cookie"]
+    assert all(flag in first for flag in ("HttpOnly", "Secure", "SameSite=Strict"))
+    old_cookie = SimpleCookie(first)["osce_refresh"].coded_value
+    client.request("/auth/refresh", "POST", expected=403, headers={"Origin": ORIGIN})
+    second = client.session("refresh")["Set-Cookie"]
+    assert SimpleCookie(second)["osce_refresh"].coded_value != old_cookie
+    client.request("/institutions")
+    replay = Client(cookies=False)
+    replay.request("/auth/refresh", "POST", expected=401,
+                   headers={**SESSION_HEADERS, "Cookie": "osce_refresh=" + old_cookie})
+    client.request("/institutions", expected=401)
+    client.session("refresh", expected=401)
+    client.session("login", credentials)
+    session_id = uuid.UUID(client.claims["sid"])
+    sql(f"update evaluator_session set expires_at = current_timestamp where id = '{session_id}';")
+    client.session("refresh", expected=401)
+    client.request("/institutions", expected=401)
+    client.session("login", credentials)
+    client.session("logout", expected=204)
+    client.request("/institutions", expected=401)
+    client.session("refresh", expected=401)
+
+
+def check_assessment():
+    client = Client()
+    client.session("login", {"email": "avaliador@example.test", "password": PASSWORD})
+    visitor = Client()
+    visitor.session("login", {"email": "visitante@example.test", "password": PASSWORD})
+    assert len(client.request("/institutions")[0]) == 2
+    assert [item["id"] for item in visitor.request("/institutions")[0]] == [2]
+    visitor.request("/institutions/1/stations", expected=404)
+    temp_id = 1_000_000_000 + secrets.randbelow(10**12)
+    code = f"SMOKE-{temp_id}"
+    prefix = "/institutions/1/stations/1"
+    path = f"{prefix}/assessments/{temp_id}"
+    sql(f"""
+        begin;
+        insert into student (tenant_id, id, registration, name, identification_code)
+            values (1, {temp_id}, '{code}', 'Estudante sintético', '{code}');
+        insert into station_student values (1, 1, {temp_id});
+        commit;
+    """)
+    try:
+        for unavailable in ("INEXISTENTE", "OSCE-K4P8", "OSCE-B6M2"):
+            client.request(prefix + "/eligible-student", "POST", {"code": unavailable}, expected=404)
+        student, _ = client.request(prefix + "/eligible-student", "POST", {"code": code.lower()})
+        assert student["id"] == temp_id
+        client.request(path, "PUT", {"code": "OSCE-A7K9"}, expected=404)
+        client.request(path, "PUT", {"code": code})
+        client.request(path + "/answers/1", "PUT", {"optionId": 1})
+        client.session("refresh")
+        assert client.request(path)[0]["answers"] == {"1": 1}
+        client.request(path + "/finalization", "PUT", expected=422)
+        client.request(path + "/answers/2", "PUT", {"optionId": 2})
+        client.request(path + "/answers/3", "PUT", {"optionId": 3})
+        assert client.request(path + "/finalization", "PUT")[0]["score"] == 5
+        client.request(path + "/answers/1", "PUT", {"optionId": 3}, expected=409)
+        client.request(f"/institutions/2/stations/2/assessments/{temp_id}", expected=404)
+        client.request(f"/institutions/2/stations/2/assessments/{temp_id}/answers/1",
+                       "PUT", {"optionId": 1}, expected=404)
+        assert sql(f"select examiner_id from assessment where tenant_id = 1 and student_id = {temp_id};") == ["1"]
+    finally:
+        sql(f"""
+            begin;
+            delete from assessment_answer where tenant_id = 1 and student_id = {temp_id};
+            delete from assessment where tenant_id = 1 and student_id = {temp_id};
+            delete from station_student where tenant_id = 1 and student_id = {temp_id};
+            delete from student where tenant_id = 1 and id = {temp_id};
+            commit;
+        """)
+        client.session("logout", expected=204)
+        visitor.session("logout", expected=204)
+
+
+def check_shared_finalized():
+    author, colleague = Client(), Client()
+    author.session("login", {"email": "avaliador@example.test", "password": PASSWORD})
+    colleague.session("login", {"email": "visitante@example.test", "password": PASSWORD})
+    fixture = 1_000_000_000 + secrets.randbelow(10**12)
+    code = f"SHARED-{fixture}"
+    station = f"/institutions/2/stations/{fixture}"
+    assessment = f"{station}/assessments/{fixture}"
+    search = "/institutions/2/finalized-assessments/search"
+    identification = {"code": code}
+    sql(f"""
+        begin;
+        insert into station values (2, {fixture}, 2, 2, 'Estação de teste', 'NORMALIZED_10_V1');
+        insert into student values (2, {fixture}, '{code}', 'Estudante sintético', '{code}');
+        insert into station_examiner values (2, {fixture}, 2), (2, {fixture}, 3);
+        insert into station_student values (2, {fixture}, {fixture});
+        commit;
+    """)
+    try:
+        author.request(assessment, "PUT", identification)
+        assert colleague.request(search, "POST", identification)[0] == []
+        colleague.request(assessment, expected=404)
+        colleague.request(assessment, "PUT", identification, expected=404)
+        for position in range(1, 4):
+            author.request(f"{assessment}/answers/{position}", "PUT", {"optionId": 2})
+        final, _ = author.request(assessment + "/finalization", "PUT")
+        assert colleague.request(assessment, "PUT", identification)[0] == final
+        sql(f"delete from station_examiner where tenant_id = 2 and station_id = {fixture} and examiner_id = 3;")
+        assert colleague.request(search, "POST", identification)[0][0]["stationId"] == fixture
+        assert colleague.request(assessment)[0] == final
+        colleague.request(assessment + "/answers/1", "PUT", {"optionId": 1}, expected=404)
+        colleague.request(assessment + "/finalization", "PUT", expected=404)
+        assert author.request("/institutions/1/finalized-assessments/search", "POST", identification)[0] == []
+        author.request(assessment.replace("/institutions/2", "/institutions/1"), expected=404)
+    finally:
+        sql(f"""
+            begin;
+            delete from assessment_answer where tenant_id = 2 and station_id = {fixture};
+            delete from assessment where tenant_id = 2 and station_id = {fixture};
+            delete from station_student where tenant_id = 2 and station_id = {fixture};
+            delete from station_examiner where tenant_id = 2 and station_id = {fixture};
+            delete from station where tenant_id = 2 and id = {fixture};
+            delete from student where tenant_id = 2 and id = {fixture};
+            commit;
+        """)
+        author.session("logout", expected=204)
+        colleague.session("logout", expected=204)
+
+
+if __name__ == "__main__":
+    check_database_isolation()
+    check_session()
+    check_assessment()
+    check_shared_finalized()
+    print("OK: sessão, isolamento, rascunho privado, autoria e consulta institucional de avaliações finalizadas.")

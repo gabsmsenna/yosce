@@ -6,6 +6,7 @@
 | [Requisitos](docs/requisitos.md) | Requisitos funcionais e não funcionais, critérios de aceite, regras de negócio e testes integrados. | v0.1, proposta técnica |
 | [SAD](docs/sad.md) | Arquitetura, sete diagramas Mermaid, 15 ADRs aprovados, rastreabilidade e homologação. | v1.0, base arquitetural aprovada |
 | [Primeira fatia do backlog](docs/backlog-primeira-fatia.md) | Jornada inicial, itens ordenados, aceite e limites para demonstração. | Demonstração local aprovada |
+| [Segunda fatia do backlog](docs/backlog-segunda-fatia.md) | Login do avaliador, identificação por código e isolamento institucional. | Implementada para demonstração local |
 
 A pasta [assets/docs](assets/docs) preserva o [PRD em Word](assets/docs/PRD_MVP_OSCE_v0.1.docx), a [especificação em Word](assets/docs/Especificacao_Requisitos_MVP_OSCE_v0.1.docx) e o SAD entregue em [Word](assets/docs/SAD_MVP_OSCE_v1.0.docx) e [Markdown](assets/docs/SAD_MVP_OSCE_v1.0.md). Use os arquivos desta pasta para consultar e evoluir a documentação no projeto. O SAD registra os detalhes que ainda exigem homologação.
 
@@ -42,3 +43,36 @@ python3 scripts/smoke-demo.py
 ```
 
 O teste integrado confere elegibilidade, retomada de rascunho, bloqueio de opção inválida e de avaliação incompleta, notas de 0, 5 e 10 e preservação do registro finalizado. [Contrato OpenAPI](contracts/assessment.openapi.yaml)
+
+## Executar a segunda fatia com login
+
+Com Java 25, Docker Compose, OpenSSL e Node.js, execute os comandos abaixo a partir da raiz, em dois terminais. O perfil autenticado usa as mesmas portas da demonstração da primeira fatia. Pare os processos dessa demonstração antes de iniciar a segunda.
+
+```sh
+bash scripts/start-authenticated.sh
+```
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run dev -- --mode authenticated
+```
+
+Abra [https://localhost:5173](https://localhost:5173). O script cria um certificado local autoassinado em `.local/localhost.crt`. Confie nele apenas para a demonstração no navegador local. Use o endereço com `localhost` para que a origem do navegador corresponda à configurada no backend.
+
+Entre com **avaliador@example.test** e a senha fictícia **osce-avaliacao-demo**. Escolha uma instituição, selecione a estação e confirme o estudante encontrado pelo código.
+
+| Instituição | Estação | Código |
+| --- | --- | --- |
+| Faculdade demonstração | Acolhimento inicial | `OSCE-A7K9` |
+| Instituição Horizonte | Comunicação clínica | `OSCE-B6M2` |
+
+A conta **visitante@example.test** usa a mesma senha fictícia e tem vínculo apenas com a Instituição Horizonte. Cada avaliação existente continua vinculada ao seu autor. O perfil autenticado usa um JWT de acesso de até 15 minutos e renova a sessão em HTTPS por até 8 horas desde o login. O navegador precisa oferecer Web Locks para coordenar a renovação entre abas. O script cria as credenciais da aplicação e a chave de assinatura em `.local/`, fora do Git.
+
+Com o perfil e a interface autenticados em execução, rode o teste de integração.
+
+```sh
+python3 scripts/smoke-authenticated.py
+npm --prefix frontend run build -- --mode authenticated
+```
+
+O cenário inclui login, renovação, revogação, isolamento na API e no banco, identificação por código, rascunho e finalização. [Contrato OpenAPI](contracts/assessment.openapi.yaml)

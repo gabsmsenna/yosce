@@ -1,0 +1,64 @@
+package br.com.easyosce.auth;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.function.LongFunction;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+@Profile("authenticated")
+public class InstitutionAccess {
+    private final JdbcClient db;
+
+    public InstitutionAccess(JdbcClient db) {
+        this.db = db;
+    }
+
+    public record Institution(long id, String name) {}
+
+    @Transactional(readOnly = true)
+    public List<Institution> institutions(Jwt jwt) {
+        UUID account = requireSession(jwt);
+        List<Long> ids = db.sql("""
+            select tenant_id from evaluator_membership where account_id = ? and active order by tenant_id
+            """).param(account).query(Long.class).list();
+        return ids.stream().map(id -> {
+            applyTenant(id);
+            return db.sql("select id, name from institution where id = ?")
+                .param(id).query(Institution.class).single();
+        }).toList();
+    }
+
+    @Transactional
+    public <T> T within(Jwt jwt, long tenant, LongFunction<T> work) {
+        UUID account = requireSession(jwt);
+        long examiner = db.sql("""
+            select examiner_id from evaluator_membership where account_id = ? and tenant_id = ? and active
+            """).params(account, tenant).query(Long.class).optional()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instituição indisponível."));
+        applyTenant(tenant);
+        return work.apply(examiner);
+    }
+
+    private UUID requireSession(Jwt jwt) {
+        UUID account = UUID.fromString(jwt.getSubject());
+        UUID session = UUID.fromString(jwt.getClaimAsString("sid"));
+        boolean active = db.sql("""
+            select exists(select 1 from evaluator_session s join evaluator_account a on a.id = s.account_id
+                where s.id = ? and s.account_id = ? and a.active and s.revoked_at is null
+                  and s.expires_at > current_timestamp)
+            """).params(session, account).query(Boolean.class).single();
+        if (!active) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sua sessão terminou. Entre novamente.");
+        return account;
+    }
+
+    private void applyTenant(long tenant) {
+        db.sql("select set_config('osce.tenant_id', ?, true)").param(Long.toString(tenant)).query(String.class).single();
+    }
+}

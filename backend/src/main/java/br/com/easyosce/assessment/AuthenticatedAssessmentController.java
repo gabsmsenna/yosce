@@ -1,0 +1,93 @@
+package br.com.easyosce.assessment;
+
+import br.com.easyosce.auth.InstitutionAccess;
+import java.util.List;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.ProblemDetail;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+
+@Profile("authenticated")
+@RestController
+@RequestMapping("/api/v1/institutions")
+class AuthenticatedAssessmentController {
+    private static final String STATIONS = "/{tenant}/stations";
+    private static final String ASSESSMENT = STATIONS + "/{station}/assessments/{student}";
+    private final InstitutionAccess access;
+    private final AssessmentService assessments;
+
+    AuthenticatedAssessmentController(InstitutionAccess access, AssessmentService assessments) {
+        this.access = access;
+        this.assessments = assessments;
+    }
+
+    @GetMapping
+    List<InstitutionAccess.Institution> institutions(@AuthenticationPrincipal Jwt jwt) {
+        return access.institutions(jwt);
+    }
+
+    @GetMapping(STATIONS)
+    List<AssessmentService.Station> stations(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant) {
+        return access.within(jwt, tenant, examiner -> assessments.stations(tenant, examiner));
+    }
+
+    record Identification(String code) {}
+
+    @PostMapping("/{tenant}/finalized-assessments/search")
+    List<AssessmentService.FinalizedSummary> finalized(@AuthenticationPrincipal Jwt jwt,
+                                                      @PathVariable long tenant,
+                                                      @RequestBody Identification identification) {
+        return access.within(jwt, tenant, examiner -> assessments.finalizedByCode(tenant, identification.code()));
+    }
+
+    // POST keeps the student code out of the URL and request path logs.
+    @PostMapping(STATIONS + "/{station}/eligible-student")
+    AssessmentService.Student lookup(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                     @PathVariable long station, @RequestBody Identification identification) {
+        return access.within(jwt, tenant, examiner -> identify(tenant, examiner, station, identification));
+    }
+
+    @PutMapping(ASSESSMENT)
+    AssessmentService.View start(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                  @PathVariable long station, @PathVariable long student,
+                                  @RequestBody Identification identification) {
+        return access.within(jwt, tenant, examiner -> {
+            if (identify(tenant, examiner, station, identification).id() != student) {
+                throw AssessmentFailure.missing("Código indisponível para esta estação.");
+            }
+            return assessments.startAuthenticated(tenant, examiner, station, student);
+        });
+    }
+
+    @GetMapping(ASSESSMENT)
+    AssessmentService.View read(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                 @PathVariable long station, @PathVariable long student) {
+        return access.within(jwt, tenant, examiner -> assessments.readAuthenticated(tenant, examiner, station, student));
+    }
+
+    record Answer(int optionId) {}
+
+    @PutMapping(ASSESSMENT + "/answers/{position}")
+    AssessmentService.View save(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                 @PathVariable long station, @PathVariable long student,
+                                 @PathVariable int position, @RequestBody Answer answer) {
+        return access.within(jwt, tenant, examiner ->
+            assessments.save(tenant, examiner, station, student, position, answer.optionId()));
+    }
+
+    @PutMapping(ASSESSMENT + "/finalization")
+    AssessmentService.View finish(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                   @PathVariable long station, @PathVariable long student) {
+        return access.within(jwt, tenant, examiner -> assessments.finish(tenant, examiner, station, student));
+    }
+
+    private AssessmentService.Student identify(long tenant, long examiner, long station, Identification identification) {
+        return assessments.lookupCode(tenant, examiner, station, identification.code() == null ? "" : identification.code());
+    }
+
+    @ExceptionHandler(AssessmentFailure.class)
+    ProblemDetail failure(AssessmentFailure failure) {
+        return ProblemDetail.forStatusAndDetail(failure.status, failure.getMessage());
+    }
+}

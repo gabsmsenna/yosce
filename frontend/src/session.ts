@@ -1,0 +1,75 @@
+type Access = { accessToken: string; expiresAt: string; accountId: string }
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+let access: Access | undefined
+let refreshPending: Promise<void> | undefined
+
+export async function apiFetch(path: string, method = 'GET', headers: Record<string, string> = {}, payload?: object) {
+  let response: Response
+  try {
+    response = await fetch('/api/v1' + path, {
+      method,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { ...headers, ...(payload && { 'Content-Type': 'application/json' }) },
+      body: payload && JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    })
+  } catch {
+    throw new Error('Sem confirmação do servidor. Verifique a conexão e tente novamente.')
+  }
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null)
+    throw new HttpError(response.status, (response.status < 500 && problem?.detail) ||
+      (response.status === 401 ? 'Sua sessão terminou. Entre novamente.' :
+        'Sem confirmação do servidor. Verifique a conexão e tente novamente.'))
+  }
+  return response
+}
+
+function authRequest(action: string, payload?: object) {
+  return apiFetch('/auth/' + action, 'POST', { 'X-OSCE-Intent': 'session' }, payload)
+}
+
+function coordinated<T>(work: () => Promise<T>) {
+  if (!navigator.locks) {
+    throw new Error('Abra a demonstração por HTTPS em um navegador com suporte a Web Locks.')
+  }
+  return navigator.locks.request('easy-osce-session', work)
+}
+
+export function login(email: string, password: string) {
+  return coordinated(async () => {
+    access = await (await authRequest('login', { email, password })).json() as Access
+  })
+}
+
+export function refresh() {
+  if (!refreshPending) {
+    refreshPending = coordinated(async () => {
+      const previous = access
+      const next = await (await authRequest('refresh')).json() as Access
+      if (previous && previous.accountId !== next.accountId) {
+        access = undefined
+        throw new HttpError(401, 'A conta mudou em outra aba. Recarregue antes de continuar.')
+      }
+      access = next
+    }).finally(() => { refreshPending = undefined })
+  }
+  return refreshPending
+}
+
+export function logout() {
+  return coordinated(async () => {
+    await authRequest('logout')
+    access = undefined
+  })
+}
+
+export async function signedRequest<T>(path: string, method = 'GET', payload?: object): Promise<T> {
+  if (!access || Date.parse(access.expiresAt) <= Date.now() + 15000) await refresh()
+  const response = await apiFetch(path, method, { Authorization: 'Bearer ' + access?.accessToken }, payload)
+  return response.json() as Promise<T>
+}

@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
-  title: Easy OSCE · Avaliação local
-  version: 0.1.0
-  description: 'Disponível com o perfil demo e dados sintéticos. Todas as rotas exigem
-    X-OSCE-Demo: 1, que seleciona a identidade fictícia fixa.'
+  title: Easy OSCE · Avaliação de estação
+  version: 0.2.0
+  description: O perfil authenticated usa contas individuais e rotas por instituição.
+    O perfil demo usa identidade local e preserva o fluxo da primeira fatia.
 servers:
 - url: /api/v1
 security:
@@ -176,6 +176,366 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /institutions:
+    get:
+      summary: Listar instituições com vínculo ativo
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Instituições vinculadas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Institution'
+        '401':
+          description: Sessão inválida ou expirada
+  /institutions/{tenant}/stations:
+    get:
+      summary: Listar estações atribuídas
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Station'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Recurso indisponível
+      security:
+      - bearer: []
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+  /institutions/{tenant}/stations/{station}/eligible-student:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    post:
+      summary: Consultar estudante elegível por código
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Student'
+        '400':
+          description: Requisição inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sessão inválida ou expirada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Identification'
+      security:
+      - bearer: []
+  /institutions/{tenant}/stations/{station}/assessments/{student}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    get:
+      summary: Consultar avaliação existente
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sessão inválida ou expirada
+      security:
+      - bearer: []
+      description: Avaliadores da instituição podem ler avaliações finalizadas. A
+        consulta do rascunho exige autoria e atribuição à estação.
+    put:
+      summary: Confirmar estudante e abrir ou retomar a avaliação
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sessão inválida ou expirada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Identification'
+      security:
+      - bearer: []
+  /institutions/{tenant}/stations/{station}/assessments/{student}/answers/{position}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    - name: position
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Salvar opção do critério
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '400':
+          description: Requisição inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Resposta inválida ou checklist incompleto
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sessão inválida ou expirada
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Answer'
+      security:
+      - bearer: []
+  /institutions/{tenant}/stations/{station}/assessments/{student}/finalization:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    - $ref: '#/components/parameters/Student'
+    put:
+      summary: Finalizar ou recuperar a confirmação existente
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Assessment'
+        '404':
+          description: Recurso indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Resposta inválida ou checklist incompleto
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Sessão inválida ou expirada
+      security:
+      - bearer: []
+  /auth/login:
+    post:
+      summary: Autenticar por e-mail e senha
+      security: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+      - name: X-OSCE-Intent
+        in: header
+        required: true
+        schema:
+          const: session
+      responses:
+        '200':
+          description: JWT de acesso e cookie de renovação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Access'
+          headers:
+            Set-Cookie:
+              description: Cookie osce_refresh HttpOnly, Secure e SameSite=Strict.
+              schema:
+                type: string
+        '403':
+          description: Origem ou intenção inválida
+        '401':
+          description: Credenciais ou sessão inválidas
+        '429':
+          description: Atingiu o limite de tentativas de login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /auth/refresh:
+    post:
+      summary: Rotacionar o refresh token e renovar o JWT
+      security: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+      - name: X-OSCE-Intent
+        in: header
+        required: true
+        schema:
+          const: session
+      - name: osce_refresh
+        in: cookie
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: JWT de acesso e cookie de renovação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Access'
+          headers:
+            Set-Cookie:
+              description: Cookie osce_refresh HttpOnly, Secure e SameSite=Strict.
+              schema:
+                type: string
+        '403':
+          description: Origem ou intenção inválida
+        '401':
+          description: Credenciais ou sessão inválidas
+  /auth/logout:
+    post:
+      summary: Revogar a sessão e limpar o cookie
+      security: []
+      parameters:
+      - name: Origin
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uri
+      - name: X-OSCE-Intent
+        in: header
+        required: true
+        schema:
+          const: session
+      - name: osce_refresh
+        in: cookie
+        required: false
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Sessão encerrada
+          headers:
+            Set-Cookie:
+              description: Cookie osce_refresh HttpOnly, Secure e SameSite=Strict.
+              schema:
+                type: string
+        '403':
+          description: Origem ou intenção inválida
+  /institutions/{tenant}/finalized-assessments/search:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    post:
+      summary: Consultar avaliações finalizadas de estudante por código
+      description: Acesso interno para avaliadores com vínculo ativo na instituição,
+        inclusive sem atribuição à estação.
+      security:
+      - bearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Identification'
+      responses:
+        '200':
+          description: Avaliações finalizadas encontradas, ou lista vazia.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FinalizedSummary'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição indisponível
 components:
   securitySchemes:
     demo:
@@ -183,6 +543,10 @@ components:
       in: header
       name: X-OSCE-Demo
       description: Use o valor literal 1. Cabeçalho para demonstração local, sem autenticação.
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   parameters:
     Station:
       name: station
@@ -193,6 +557,13 @@ components:
         minimum: 1
     Student:
       name: student
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    Tenant:
+      name: tenant
       in: path
       required: true
       schema:
@@ -323,3 +694,72 @@ components:
           type: string
         title:
           type: string
+    Identification:
+      type: object
+      required:
+      - code
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+    Institution:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+    Credentials:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        password:
+          type: string
+          format: password
+          maxLength: 256
+    Access:
+      type: object
+      required:
+      - accessToken
+      - expiresAt
+      - accountId
+      properties:
+        accessToken:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        accountId:
+          type: string
+          format: uuid
+    FinalizedSummary:
+      type: object
+      required:
+      - stationId
+      - studentId
+      - stationTitle
+      - examTitle
+      - finalizedAt
+      properties:
+        stationId:
+          type: integer
+        studentId:
+          type: integer
+        stationTitle:
+          type: string
+        examTitle:
+          type: string
+        finalizedAt:
+          type: string
+          format: date-time
