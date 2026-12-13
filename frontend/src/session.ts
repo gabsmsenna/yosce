@@ -126,6 +126,7 @@ async function signedResponse(path: string, method = 'GET', payload?: object, ex
 
 export async function signedRequest<T>(path: string, method = 'GET', payload?: object, expectedAccount?: string): Promise<T> {
   const response = await signedResponse(path, method, payload, expectedAccount)
+  if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
 

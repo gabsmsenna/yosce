@@ -19,19 +19,48 @@ def main():
     evaluator.request(management, expected=404)
 
     tag = "MGMT-" + secrets.token_hex(6)
-    student = draft = published = exam = station = cohort = None
+    student = extra_student = draft = published = exam = station = cohort = empty_cohort = None
     try:
         student, _ = coordinator.request(management + "/students", "POST", {"name": tag, "registration": tag})
         coordinator.request(management + "/students", "POST", {"name": tag, "registration": tag}, expected=409)
+        edited_name = f"{tag} Editado"
+        edited_reg = f"{tag}-ED"
+        edited, _ = coordinator.request(
+            f"{management}/students/{student['id']}", "PUT", {"name": edited_name, "registration": edited_reg}
+        )
+        assert edited["name"] == edited_name and edited["registration"] == edited_reg and edited["code"] == student["code"]
+        student = edited
+        extra_student, _ = coordinator.request(
+            management + "/students", "POST", {"name": f"{tag} Extra", "registration": f"{tag}-EX"}
+        )
         cohorts_path = management + "/cohorts"
         evaluator.request(cohorts_path, expected=404)
         coordinator.request("/institutions/2/management/cohorts", expected=404)
-        cohort, _ = coordinator.request(cohorts_path, "POST", {"name": tag, "studentIds": []})
+        cohort_meta = {
+            "name": tag,
+            "academicTerm": "2026.2",
+            "coursePeriod": 6,
+            "code": "T-6P-A",
+            "clinicalArea": "Clínica Médica",
+            "subgroup": "Subgrupo A",
+            "notes": "Turma de teste OSCE",
+            "studentIds": [],
+        }
+        cohort, _ = coordinator.request(cohorts_path, "POST", cohort_meta)
+        assert cohort["academicTerm"] == "2026.2" and cohort["coursePeriod"] == 6 and cohort["code"] == "T-6P-A"
         cohort_path = f"{cohorts_path}/{cohort['id']}"
-        coordinator.request(cohorts_path, "POST", {"name": tag.lower(), "studentIds": []}, expected=409)
-        coordinator.request(cohort_path, "PUT", {"name": tag, "studentIds": [101]}, expected=400)
-        cohort, _ = coordinator.request(cohort_path, "PUT", {"name": tag, "studentIds": [student["id"]]})
+        coordinator.request(cohorts_path, "POST", {**cohort_meta, "name": tag.lower()}, expected=409)
+        coordinator.request(cohort_path, "PUT", {**cohort_meta, "studentIds": [101]}, expected=400)
+        cohort, _ = coordinator.request(
+            f"{cohort_path}/students", "POST", {"studentIds": [student["id"], extra_student["id"]]}
+        )
+        assert set(cohort["studentIds"]) == {student["id"], extra_student["id"]}
+        cohort, _ = coordinator.request(f"{cohort_path}/students/{extra_student['id']}", "DELETE")
+        assert cohort["studentIds"] == [student["id"]]
         assert cohort in coordinator.request(cohorts_path)[0]
+        empty_cohort, _ = coordinator.request(
+            cohorts_path, "POST", {"name": f"Vazia {tag}", "academicTerm": "2026.2", "coursePeriod": 5, "studentIds": []}
+        )
         dashboard_path = "/institutions/1/stations/dashboard"
         assert all(item["student"]["id"] != student["id"]
                    for row in evaluator.request(dashboard_path)[0] for item in row["students"])
@@ -48,9 +77,14 @@ def main():
         exam_path = f"{management}/exams/{exam['id']}"
         coordinator.request(exam_path + "/opening", "PUT", expected=422)
         config = {"title": tag, "checklistId": published["publishedVersionId"], "weight": 1,
-                  "examinerIds": [1], "studentIds": [student["id"]]}
+                  "examinerIds": [1], "cohortIds": [cohort["id"]]}
         coordinator.request(exam_path + "/stations", "POST", {**config, "examinerIds": [2]}, expected=422)
+        coordinator.request(exam_path + "/stations", "POST", {**config, "cohortIds": [empty_cohort["id"]]}, expected=422)
+        coordinator.request(f"{cohorts_path}/{empty_cohort['id']}", "DELETE", expected=204)
+        empty_cohort = None
         station, _ = coordinator.request(exam_path + "/stations", "POST", config)
+        assert station["cohortIds"] == [cohort["id"]] and station["studentCount"] == 1
+        coordinator.request(cohort_path, "DELETE", expected=409)
         station_path = f"/institutions/1/stations/{station['id']}"
         identification = {"code": student["code"]}
         evaluator.request(station_path + "/eligible-students", expected=409)
@@ -59,7 +93,7 @@ def main():
         coordinator.request(exam_path + "/stations", "POST", config, expected=409)
         visitor.request(station_path + "/eligible-student", "POST", identification, expected=404)
         matched, _ = evaluator.request(station_path + "/eligible-student", "POST", identification)
-        assert matched["id"] == student["id"]
+        assert matched["id"] == student["id"] and matched["name"] == edited_name
         assert evaluator.request(station_path + "/eligible-students")[0] == [matched]
         path = f"{station_path}/assessments/{student['id']}"
         evaluator.request(path, "PUT", identification)
@@ -73,18 +107,19 @@ def main():
             "cohorts": [{"id": cohort["id"], "name": tag}],
         }]
     finally:
-        student_id = student["id"] if student else 0
+        student_ids = ",".join(str(s["id"]) for s in (student, extra_student) if s) or "0"
         station_id = station["id"] if station else 0
         exam_id = exam["id"] if exam else 0
         draft_id = draft["id"] if draft else 0
         version_id = published["publishedVersionId"] if published else 0
-        cohort_id = cohort["id"] if cohort else 0
+        cohort_ids = ",".join(str(c["id"]) for c in (cohort, empty_cohort) if c) or "0"
         sql(f"""
             begin;
             delete from audit_log where tenant_id = 1 and exam_id = {exam_id};
             delete from assessment_answer where tenant_id = 1 and station_id = {station_id};
             delete from assessment where tenant_id = 1 and station_id = {station_id};
             delete from station_student where tenant_id = 1 and station_id = {station_id};
+            delete from station_cohort where tenant_id = 1 and station_id = {station_id};
             delete from station_examiner where tenant_id = 1 and station_id = {station_id};
             delete from station where tenant_id = 1 and id = {station_id};
             delete from exam where tenant_id = 1 and id = {exam_id};
@@ -92,14 +127,14 @@ def main():
             delete from criterion_option where tenant_id = 1 and checklist_id = {version_id};
             delete from criterion where tenant_id = 1 and checklist_id = {version_id};
             delete from checklist_version where tenant_id = 1 and id = {version_id};
-            delete from cohort_student where tenant_id = 1 and cohort_id = {cohort_id};
-            delete from cohort where tenant_id = 1 and id = {cohort_id};
-            delete from student where tenant_id = 1 and id = {student_id};
+            delete from cohort_student where tenant_id = 1 and cohort_id in ({cohort_ids});
+            delete from cohort where tenant_id = 1 and id in ({cohort_ids});
+            delete from student where tenant_id = 1 and id in ({student_ids});
             commit;
         """)
         for client in (coordinator, evaluator, visitor):
             client.session("logout", expected=204)
-    print("OK: coordenação, isolamento, cadastro, publicação imutável, abertura e aplicação da prova.")
+    print("OK: coordenação, isolamento, cadastro e edição de estudantes, gestão de turmas, publicação imutável, abertura e aplicação da prova.")
 
 
 if __name__ == "__main__":

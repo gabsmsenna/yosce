@@ -2,9 +2,14 @@ package br.com.easyosce.management;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -36,12 +41,36 @@ class ExamManagement {
     record Version(long id, String title, int version) {}
     record ExamInput(String title) {}
     record Exam(long id, String title, String status) {}
-    record StationInput(String title, Long checklistId, BigDecimal weight, List<Long> examinerIds, List<Long> studentIds) {}
-    record Station(long id, long examId, String title, long checklistId, BigDecimal weight, int examinerCount, int studentCount) {}
+    record StationInput(String title, Long checklistId, BigDecimal weight, List<Long> examinerIds, List<Long> cohortIds) {}
+    record StationRow(long id, long examId, String title, long checklistId, BigDecimal weight, int examinerCount, int studentCount) {}
+    record Station(long id, long examId, String title, long checklistId, BigDecimal weight, int examinerCount, int studentCount, List<Long> cohortIds) {}
     record Overview(List<Student> students, List<Examiner> examiners, List<Draft> drafts,
                     List<Version> versions, List<Exam> exams, List<Station> stations) {}
 
     Overview overview(long tenant) {
+        Map<Long, List<Long>> cohortsByStation = new HashMap<>();
+        db.sql("""
+            select sc.station_id, sc.cohort_id
+            from station_cohort sc
+            join cohort c on (c.tenant_id, c.id) = (sc.tenant_id, sc.cohort_id)
+            where sc.tenant_id = ?
+            order by c.name, c.id
+            """).param(tenant).query((rs, row) -> {
+            cohortsByStation.computeIfAbsent(rs.getLong("station_id"), ignored -> new ArrayList<>())
+                .add(rs.getLong("cohort_id"));
+            return null;
+        }).list();
+        List<Station> stations = db.sql("""
+            select s.id, s.exam_id, s.title, s.checklist_id, s.weight,
+              (select count(*) from station_examiner a where (a.tenant_id, a.station_id) = (s.tenant_id, s.id))
+                as examiner_count,
+              (select count(*) from station_student a where (a.tenant_id, a.station_id) = (s.tenant_id, s.id))
+                as student_count
+            from station s where s.tenant_id = ? order by s.id
+            """).param(tenant).query(StationRow.class).list().stream()
+            .map(row -> new Station(row.id(), row.examId(), row.title(), row.checklistId(), row.weight(),
+                row.examinerCount(), row.studentCount(), List.copyOf(cohortsByStation.getOrDefault(row.id(), List.of()))))
+            .toList();
         return new Overview(
             db.sql("""
                 select id, name, registration, identification_code as code from student
@@ -57,14 +86,7 @@ class ExamManagement {
                 """).param(tenant).query(Version.class).list(),
             db.sql("select id, title, status from exam where tenant_id = ? order by id desc")
                 .param(tenant).query(Exam.class).list(),
-            db.sql("""
-                select s.id, s.exam_id, s.title, s.checklist_id, s.weight,
-                  (select count(*) from station_examiner a where (a.tenant_id, a.station_id) = (s.tenant_id, s.id))
-                    as examiner_count,
-                  (select count(*) from station_student a where (a.tenant_id, a.station_id) = (s.tenant_id, s.id))
-                    as student_count
-                from station s where s.tenant_id = ? order by s.id
-                """).param(tenant).query(Station.class).list());
+            stations);
     }
 
     Student createStudent(long tenant, StudentInput input) {
@@ -79,6 +101,23 @@ class ExamManagement {
             returning id, name, registration, identification_code as code
             """).params(tenant, name, registration, code).query(Student.class).optional()
             .orElseThrow(() -> conflict("Já existe um estudante com essa matrícula."));
+    }
+
+    Student updateStudent(long tenant, long id, StudentInput input) {
+        if (!exists("select exists(select 1 from student where tenant_id = ? and id = ?)", tenant, id)) {
+            throw missing("Estudante indisponível.");
+        }
+        String name = text(input.name(), 120, "Informe o nome do estudante.");
+        String registration = text(input.registration(), 64, "Informe a matrícula.");
+        boolean duplicated = db.sql("""
+            select exists(select 1 from student where tenant_id = ? and registration = ? and id <> ?)
+            """).params(tenant, registration, id).query(Boolean.class).single();
+        if (duplicated) throw conflict("Já existe um estudante com essa matrícula.");
+        return db.sql("""
+            update student set name = ?, registration = ?
+            where tenant_id = ? and id = ?
+            returning id, name, registration, identification_code as code
+            """).params(name, registration, tenant, id).query(Student.class).single();
     }
 
     Draft createDraft(long tenant, ChecklistInput input) {
@@ -137,21 +176,31 @@ class ExamManagement {
         BigDecimal weight = decimal(input.weight(), new BigDecimal("9999.99"), "Informe um peso positivo com até duas casas decimais.");
         if (weight.signum() == 0) throw invalid("Informe um peso positivo.");
         List<Long> examiners = ids(input.examinerIds(), "Selecione pelo menos um avaliador.");
-        List<Long> students = ids(input.studentIds(), "Selecione pelo menos um estudante.");
+        List<Long> cohorts = ids(input.cohortIds(), "Selecione pelo menos uma turma.");
         var availableExaminers = activeExaminers(tenant).stream().map(Examiner::id).toList();
         if (!new HashSet<>(availableExaminers).containsAll(examiners)) throw invalid("Há avaliador indisponível nesta instituição.");
-        for (long student : students) {
-            if (!exists("select exists(select 1 from student where tenant_id = ? and id = ?)", tenant, student)) {
-                throw invalid("Há estudante indisponível nesta instituição.");
+        Set<Long> students = new LinkedHashSet<>();
+        for (long cohortId : cohorts) {
+            if (!exists("select exists(select 1 from cohort where tenant_id = ? and id = ?)", tenant, cohortId)) {
+                throw invalid("Há turma indisponível nesta instituição.");
             }
+            List<Long> cohortStudents = db.sql("""
+                select student_id from cohort_student
+                where tenant_id = ? and cohort_id = ? order by student_id
+                """).params(tenant, cohortId).query(Long.class).list();
+            if (cohortStudents.isEmpty()) {
+                throw invalid("Cada turma selecionada precisa ter pelo menos um estudante.");
+            }
+            students.addAll(cohortStudents);
         }
         long station = db.sql("""
             insert into station (tenant_id, exam_id, checklist_id, title, calculation_rule, weight)
             values (?, ?, ?, ?, 'NORMALIZED_10_V1', ?) returning id
             """).params(tenant, examId, input.checklistId(), title, weight).query(Long.class).single();
         for (long id : examiners) db.sql("insert into station_examiner values (?, ?, ?)").params(tenant, station, id).update();
+        for (long id : cohorts) db.sql("insert into station_cohort values (?, ?, ?)").params(tenant, station, id).update();
         for (long id : students) db.sql("insert into station_student values (?, ?, ?)").params(tenant, station, id).update();
-        return new Station(station, examId, title, input.checklistId(), weight, examiners.size(), students.size());
+        return new Station(station, examId, title, input.checklistId(), weight, examiners.size(), students.size(), cohorts);
     }
 
     Exam open(long tenant, long id, UUID actor) {
