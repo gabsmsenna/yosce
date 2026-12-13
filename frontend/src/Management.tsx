@@ -18,7 +18,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Send,
   ShieldCheck,
   Trash2,
   UserMinus,
@@ -28,6 +27,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { HttpError, signedRequest } from './session'
+import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
 import ExamResults from './ExamResults'
 import type { Cohort } from './api'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -54,10 +54,8 @@ import { cn } from '@/lib/utils'
 
 type Student = { id: number; name: string; registration: string; code: string }
 type Examiner = { id: number; name: string }
-type Option = { label: string; points: number | '' }
-type Criterion = { label: string; options: Option[] }
-type Draft = { id: number; title: string; criteria: Criterion[]; publishedVersionId: number | null }
-type Version = { id: number; title: string; version: number }
+type Draft = ChecklistDraft
+type Version = ChecklistVersion
 type Exam = { id: number; title: string; status: 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED' }
 type Station = {
   id: number
@@ -102,7 +100,16 @@ const CLINICAL_AREAS = [
   'Urgência e Emergência',
   'Semiologia',
 ] as const
-type Tab = 'Turmas' | 'Estudantes' | 'Checklists' | 'Provas' | 'Política'
+
+const managementSections = [
+  { label: 'Estudantes', icon: GraduationCap },
+  { label: 'Turmas', icon: Users },
+  { label: 'Checklists', icon: FileText },
+  { label: 'Provas', icon: ClipboardList },
+  { label: 'Política', icon: ShieldCheck },
+] as const
+
+type Tab = typeof managementSections[number]['label']
 type ReportPolicy = {
   showCriteria: boolean
   showWeights: boolean
@@ -152,21 +159,13 @@ const examBadgeVariant = {
   PUBLISHED: 'success',
 } as const
 
-const blankCriterion = (): Criterion => ({
-  label: '',
-  options: [
-    { label: 'Não realizou', points: 0 },
-    { label: 'Realizou', points: 1 },
-  ],
-})
-
 export default function Management({
   tenant,
   header,
   onSessionEnded,
 }: {
   tenant: number
-  header: (busy: boolean) => ReactNode
+  header: (busy: boolean, sections: ReactNode) => ReactNode
   onSessionEnded: (message: string) => void
 }) {
   const base = '/institutions/' + tenant + '/management'
@@ -263,70 +262,66 @@ export default function Management({
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {header(pending)}
-      <main className="mx-auto w-full max-w-5xl px-4 py-8 pb-16 sm:px-6 sm:py-10">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Preparar avaliação
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Gerencie estudantes, turmas, versões publicadas de checklists e estações da prova.
-            </p>
-          </div>
-          <div role="status" className="min-h-6">
-            {pending ? (
-              <Badge variant="secondary">
-                <Loader2 className="size-3.5 animate-spin" />
-                Aguarde…
-              </Badge>
-            ) : message ? (
-              <Badge variant="success">
-                <CheckCircle2 className="size-3.5" />
-                {message}
-              </Badge>
-            ) : null}
-          </div>
-        </div>
-
-        {error && (
-          <Alert variant="destructive" role="alert" className="mb-6">
-            <AlertCircle />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        <Tabs
-          value={tab}
-          onValueChange={value => {
-            setTab(value as Tab)
-            setError('')
-            setMessage('')
-          }}
-        >
-          <TabsList aria-label="Preparação da prova" className="h-auto w-full flex-wrap sm:w-auto">
-            <TabsTrigger value="Estudantes" disabled={pending} className="flex-1 sm:flex-initial">
-              <GraduationCap className="size-4" />
-              Estudantes
-            </TabsTrigger>
-            <TabsTrigger value="Turmas" disabled={pending} className="flex-1 sm:flex-initial">
-              <Users className="size-4" />
-              Turmas
-            </TabsTrigger>
-            <TabsTrigger value="Checklists" disabled={pending} className="flex-1 sm:flex-initial">
-              <FileText className="size-4" />
-              Checklists
-            </TabsTrigger>
-            <TabsTrigger value="Provas" disabled={pending} className="flex-1 sm:flex-initial">
-              <ClipboardList className="size-4" />
-              Provas
-            </TabsTrigger>
-            <TabsTrigger value="Política" disabled={pending} className="flex-1 sm:flex-initial">
-              <ShieldCheck className="size-4" />
-              Política
-            </TabsTrigger>
+    <Tabs
+      asChild
+      value={tab}
+      onValueChange={value => {
+        setTab(value as Tab)
+        setError('')
+        setMessage('')
+        window.scrollTo(0, 0)
+      }}
+    >
+      <div className="min-h-screen bg-background">
+        {header(pending, (
+          <TabsList
+            aria-label="Preparação da prova"
+            variant="header"
+          >
+            {managementSections.map(({ label, icon: Icon }) => (
+              <TabsTrigger
+                key={label}
+                value={label}
+                disabled={pending}
+                variant="header"
+              >
+                <Icon aria-hidden className="size-4 shrink-0 max-sm:size-[18px]" />
+                <span>{label}</span>
+              </TabsTrigger>
+            ))}
           </TabsList>
+        ))}
+        <main className="dashboard-content mx-auto w-full max-w-5xl px-4 pt-8 sm:px-6 sm:py-10">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                Preparar avaliação
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Gerencie estudantes elegíveis, versões publicadas de checklists e estações da prova.
+              </p>
+            </div>
+            <div role="status" className="min-h-6">
+              {pending ? (
+                <Badge variant="secondary">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Aguarde…
+                </Badge>
+              ) : message ? (
+                <Badge variant="success">
+                  <CheckCircle2 className="size-3.5" />
+                  {message}
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+
+          {error && (
+            <Alert variant="destructive" role="alert" className="mb-6">
+              <AlertCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
 
           {!data && pending && (
             <div className="mt-6 space-y-4" aria-hidden="true">
@@ -376,8 +371,9 @@ export default function Management({
               </TabsContent>
 
               <TabsContent value="Checklists">
-                <Checklists
-                  data={data}
+                <ChecklistEditor
+                  drafts={data.drafts}
+                  versions={data.versions}
                   pending={pending}
                   save={save}
                   perform={perform}
@@ -434,9 +430,9 @@ export default function Management({
               </TabsContent>
             </>
           )}
-        </Tabs>
-      </main>
-    </div>
+        </main>
+      </div>
+    </Tabs>
   )
 }
 
@@ -1671,298 +1667,6 @@ function ReportPolicySettings({
         </form>
       </CardContent>
     </Card>
-  )
-}
-
-function Checklists({
-  data,
-  pending,
-  save,
-  perform,
-  update,
-}: Actions & { data: Overview; update: (draft: Draft) => void }) {
-  const [draftId, setDraftId] = useState<number>()
-  const [title, setTitle] = useState('')
-  const [criteria, setCriteria] = useState<Criterion[]>([])
-  const [dirty, setDirty] = useState(false)
-  const draft = data.drafts.find(item => item.id === draftId)
-
-  function edit(value?: Draft) {
-    setDraftId(value?.id)
-    setTitle(value?.title ?? '')
-    setCriteria(value?.criteria ?? [])
-    setDirty(false)
-  }
-
-  function updateCriteria(value: Criterion[]) {
-    setCriteria(value)
-    setDirty(true)
-  }
-
-  function setCriterion(index: number, value: Criterion) {
-    updateCriteria(criteria.map((criterion, position) => (position === index ? value : criterion)))
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    const path = draftId ? '/checklists/' + draftId : '/checklists'
-    void perform(
-      () => save<Draft>(path, draftId ? 'PUT' : 'POST', { title, criteria }),
-      saved => {
-        update(saved)
-        edit(saved)
-      },
-      'Rascunho salvo.',
-    )
-  }
-
-  const unpublishedDrafts = data.drafts.filter(item => item.publishedVersionId === null)
-
-  return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <CardTitle>{draftId ? 'Editar checklist' : 'Criar checklist'}</CardTitle>
-            <CardDescription>
-              Monte os critérios e opções pontuadas em rascunho antes de publicar uma versão imutável.
-            </CardDescription>
-          </div>
-          {draft && (
-            <div className="flex flex-wrap gap-2">
-              {draft.publishedVersionId === null && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pending || dirty}
-                  onClick={() =>
-                    void perform(
-                      () => save<Draft>(`/checklists/${draft.id}/publication`, 'PUT'),
-                      published => {
-                        update(published)
-                        edit()
-                      },
-                      'Checklist publicado.',
-                    )
-                  }
-                >
-                  <Send />
-                  Publicar checklist
-                </Button>
-              )}
-              <Button variant="ghost" size="sm" disabled={pending} onClick={() => edit()}>
-                Novo checklist
-              </Button>
-            </div>
-          )}
-        </CardHeader>
-
-        <CardContent>
-          <form onSubmit={submit}>
-            <fieldset disabled={pending || Boolean(draft?.publishedVersionId)} className="space-y-5">
-              <div className="space-y-2">
-                <Label htmlFor="checklist-title">Título do checklist</Label>
-                <Input
-                  id="checklist-title"
-                  required
-                  maxLength={150}
-                  value={title}
-                  placeholder="Ex.: Acolhimento e anamnese inicial"
-                  onChange={e => {
-                    setTitle(e.target.value)
-                    setDirty(true)
-                  }}
-                />
-              </div>
-
-              {criteria.length > 0 && (
-                <div className="space-y-4">
-                  {criteria.map((criterion, index) => (
-                    <fieldset
-                      key={index}
-                      className="space-y-4 rounded-xl border border-border bg-zinc-50/60 p-4"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <legend className="text-sm font-semibold text-foreground">
-                          Critério {index + 1}
-                        </legend>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => updateCriteria(criteria.filter((_, i) => i !== index))}
-                        >
-                          <Trash2 />
-                          Remover critério
-                        </Button>
-                      </div>
-
-                      <div className="space-y-2">
-                        <Label htmlFor={`criterion-desc-${index}`}>Descrição</Label>
-                        <Input
-                          id={`criterion-desc-${index}`}
-                          required
-                          maxLength={240}
-                          value={criterion.label}
-                          placeholder="Descreva o comportamento esperado"
-                          onChange={e => setCriterion(index, { ...criterion, label: e.target.value })}
-                        />
-                      </div>
-
-                      <div className="space-y-2.5">
-                        {criterion.options.map((option, number) => (
-                          <div
-                            key={number}
-                            className="grid grid-cols-1 gap-2.5 sm:grid-cols-[1fr_140px_auto] sm:items-end"
-                          >
-                            <div className="space-y-1.5">
-                              <Label htmlFor={`opt-label-${index}-${number}`}>Opção {number + 1}</Label>
-                              <Input
-                                id={`opt-label-${index}-${number}`}
-                                required
-                                maxLength={120}
-                                value={option.label}
-                                onChange={e =>
-                                  setCriterion(index, {
-                                    ...criterion,
-                                    options: criterion.options.map((value, i) =>
-                                      i === number ? { ...value, label: e.target.value } : value,
-                                    ),
-                                  })
-                                }
-                              />
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <Label htmlFor={`opt-pts-${index}-${number}`}>Pontos</Label>
-                              <Input
-                                id={`opt-pts-${index}-${number}`}
-                                required
-                                type="number"
-                                min="0"
-                                max="999999.99"
-                                step="0.01"
-                                value={option.points}
-                                onChange={e =>
-                                  setCriterion(index, {
-                                    ...criterion,
-                                    options: criterion.options.map((value, i) =>
-                                      i === number
-                                        ? { ...value, points: e.target.value === '' ? '' : Number(e.target.value) }
-                                        : value,
-                                    ),
-                                  })
-                                }
-                              />
-                            </div>
-
-                            <Button
-                              type="button"
-                              variant="outline"
-                              aria-label={`Remover opção ${number + 1} do critério ${index + 1}`}
-                              onClick={() =>
-                                setCriterion(index, {
-                                  ...criterion,
-                                  options: criterion.options.filter((_, i) => i !== number),
-                                })
-                              }
-                            >
-                              <Trash2 />
-                              Remover
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={criterion.options.length >= 8}
-                          onClick={() =>
-                            setCriterion(index, {
-                              ...criterion,
-                              options: [...criterion.options, { label: '', points: 0 }],
-                            })
-                          }
-                        >
-                          <Plus />
-                          Adicionar opção
-                        </Button>
-                      </div>
-                    </fieldset>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={criteria.length >= 30}
-                  onClick={() => updateCriteria([...criteria, blankCriterion()])}
-                >
-                  <Plus />
-                  Adicionar critério
-                </Button>
-                <Button type="submit">Salvar rascunho</Button>
-              </div>
-            </fieldset>
-          </form>
-        </CardContent>
-      </Card>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-foreground">Rascunhos</h2>
-            <Badge variant="secondary">{unpublishedDrafts.length}</Badge>
-          </div>
-          {unpublishedDrafts.length ? (
-            <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-              {unpublishedDrafts.map(item => (
-                <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-foreground">{item.title}</div>
-                    <div className="text-xs text-muted-foreground">{item.criteria.length} critério(s)</div>
-                  </div>
-                  <Button variant="outline" size="sm" disabled={pending} onClick={() => edit(item)}>
-                    <Pencil />
-                    Editar rascunho
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Card>
-              <CardContent className="py-6 text-sm text-muted-foreground">Nenhum rascunho salvo.</CardContent>
-            </Card>
-          )}
-        </div>
-
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-foreground">Versões publicadas</h2>
-            <Badge variant="secondary">{data.versions.length}</Badge>
-          </div>
-          {data.versions.length ? (
-            <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-              {data.versions.map(item => (
-                <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
-                  <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
-                  <Badge variant="success">Versão {item.version}</Badge>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <Card>
-              <CardContent className="py-6 text-sm text-muted-foreground">Nenhuma versão publicada.</CardContent>
-            </Card>
-          )}
-        </div>
-      </div>
-    </div>
   )
 }
 
