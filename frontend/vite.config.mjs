@@ -31,7 +31,7 @@ export default defineConfig(({ mode, command }) => {
       key: readFileSync(new URL('../.local/localhost.key', import.meta.url)),
       cert: readFileSync(new URL('../.local/localhost.crt', import.meta.url)),
     } : undefined,
-    proxy: { '/api': 'http://127.0.0.1:8080' },
+    proxy: { '/api': process.env.VITE_API_TARGET || 'http://127.0.0.1:8080' },
   }
   return {
     plugins: [tailwindcss(), mode === 'authenticated' && assessmentOffline()],
