@@ -194,19 +194,29 @@ export default function Management({
         setTab(value as Tab)
         setError('')
         setMessage('')
+        window.scrollTo(0, 0)
       }}
     >
       <div className="min-h-screen bg-background">
         {header(pending, (
-          <TabsList aria-label="Preparação da prova" variant="header">
+          <TabsList
+            aria-label="Preparação da prova"
+            variant="header"
+          >
             {managementSections.map(({ label, icon: Icon }) => (
-              <TabsTrigger key={label} value={label} disabled={pending} variant="header">
-                <Icon aria-hidden className="size-4 shrink-0 max-[360px]:hidden" /> {label}
+              <TabsTrigger
+                key={label}
+                value={label}
+                disabled={pending}
+                variant="header"
+              >
+                <Icon aria-hidden className="size-4 shrink-0 max-sm:size-[18px]" />
+                <span>{label}</span>
               </TabsTrigger>
             ))}
           </TabsList>
         ))}
-        <main className="mx-auto w-full max-w-5xl px-4 py-8 pb-16 sm:px-6 sm:py-10">
+        <main className="dashboard-content mx-auto w-full max-w-5xl px-4 pt-8 sm:px-6 sm:py-10">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">

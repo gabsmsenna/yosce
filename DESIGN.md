@@ -93,7 +93,7 @@ O painel segue a gravação de 8 de dezembro de 2026. Cartões em duas colunas e
 
 ## Layout
 
-- **Navegação dos painéis:** avaliador e coordenador usam o cabeçalho azul-marinho para navegar entre seções. Os botões têm ícone, rótulo e destaque para a seção ativa. Em telas estreitas, eles ocupam uma faixa abaixo da marca e das ações, dentro do próprio cabeçalho.
+- **Navegação dos painéis:** avaliador e coordenador usam uma barra fixa na base em janelas com menos de `40rem` de largura e o cabeçalho azul-marinho a partir dessa largura. No celular, os ícones ficam acima dos rótulos e há espaço reservado abaixo do conteúdo para a barra. As ações de conta e de troca de perfil ficam no cabeçalho. Durante a avaliação, o rodapé do checklist mostra as ações e o progresso da estação.
 - **Ergonomia de toque (tablet-first):** botões padrão `h-11` (`44px`), controles de navegação e ações principais do painel com pelo menos `48px`, opções de checklist `min-h-14` (`56px`) em grade `grid-cols-1 sm:grid-cols-3`. A lista de critérios rola entre o cabeçalho de identidade e o rodapé de progresso.
 - **Movimento funcional:** `transition-colors duration-150` em estados interativos, barra de progresso `duration-150 ease-out`, zero animações decorativas.
 

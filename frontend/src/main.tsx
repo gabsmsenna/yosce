@@ -76,12 +76,35 @@ function Header({
   sectionNavigation?: ReactNode
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
-  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 shrink-0" alt="yosce" />
+  const hasManagementMenu = sectionNavigation != null
+  const hasDashboardMenu = hasManagementMenu || Boolean(navigation?.onNavigate)
+  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0" alt="yosce" />
+  const institutionLabel = institution ?? (home ? 'Demonstração · Dados fictícios' : '')
+  const actionClass = cn(
+    'border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20',
+    hasDashboardMenu && 'max-sm:gap-1.5 max-sm:px-2.5 max-sm:text-xs',
+  )
+  const connectionStatus = navigation && (
+    <span role="status" className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', navigation.connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
+      {navigation.connected ? <Wifi aria-hidden className="size-3.5" /> : <WifiOff aria-hidden className="size-3.5" />}
+      {navigation.connected ? 'Online' : 'Sem conexão'}
+    </span>
+  )
 
   return (
     <header className="bg-primary text-primary-foreground [--ring:#fff]">
-      <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
-        {home ? <a href="/" className="rounded-sm">{brand}</a> : brand}
+      <div className={cn(
+        'mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6',
+        hasDashboardMenu && 'max-sm:gap-x-2 max-sm:py-2',
+      )}>
+        {hasDashboardMenu ? (
+          <div className="max-sm:min-w-0 max-sm:flex-1 max-sm:space-y-1 max-sm:[&_img]:w-21">
+            {home ? <a href="/" className="block w-fit rounded-sm">{brand}</a> : brand}
+            {hasManagementMenu && institution && (
+              <p className="text-xs leading-tight text-white/85 wrap-anywhere sm:hidden">{institution}</p>
+            )}
+          </div>
+        ) : home ? <a href="/" className="rounded-sm">{brand}</a> : brand}
         {sectionNavigation ?? (navigation?.onNavigate && (
           <nav aria-label="Painel do avaliador" className="header-navigation">
             {examinerSections.map(({ id, label, icon: Icon }) => (
@@ -93,41 +116,41 @@ function Header({
                 disabled={busy}
                 className="header-navigation-item"
               >
-                <Icon aria-hidden className="size-4 shrink-0 max-[360px]:hidden" /> {label}
+                <Icon aria-hidden className="size-4 shrink-0 max-sm:size-[18px]" />
+                <span>{label}</span>
               </button>
             ))}
           </nav>
         ))}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn(
+          'flex flex-wrap items-center gap-2',
+          hasDashboardMenu && 'max-sm:shrink-0 max-sm:gap-1.5',
+        )}>
           <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
-            {institution ?? (home ? 'Demonstração · Dados fictícios' : '')}
+            {institutionLabel}
           </span>
-          {navigation && (
-            <span role="status" className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', navigation.connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
-              {navigation.connected ? <Wifi aria-hidden className="size-3.5" /> : <WifiOff aria-hidden className="size-3.5" />}
-              {navigation.connected ? 'Online' : 'Sem conexão'}
-            </span>
-          )}
+          {hasDashboardMenu && connectionStatus ? <div className="hidden sm:flex">{connectionStatus}</div> : connectionStatus}
           {onRole && (
-            <Button variant="outline" onClick={onRole} disabled={busy} className="border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+            <Button variant="outline" onClick={onRole} disabled={busy} className={actionClass}>
               <SlidersHorizontal /> {roleAction}
             </Button>
           )}
           {onSwitch && (
-            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className="max-sm:px-3 border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className={cn(actionClass, hasDashboardMenu ? 'max-sm:w-11 max-sm:px-0' : 'max-sm:px-3')}>
               <Building2 /> <span className="hidden sm:inline">Trocar instituição</span>
             </Button>
           )}
           {onLogout && (
-            <Button variant="outline" onClick={() => setConfirmExit(true)} disabled={busy} className="border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+            <Button variant="outline" onClick={() => setConfirmExit(true)} disabled={busy} className={actionClass}>
               <LogOut /> Sair
             </Button>
           )}
         </div>
-        {(institution || home) && (
-          <p className="w-full text-xs text-white/85 wrap-anywhere sm:hidden">
-            {institution ?? 'Demonstração · Dados fictícios'}
-          </p>
+        {!hasManagementMenu && (institutionLabel || (hasDashboardMenu && connectionStatus)) && (
+          <div className="flex w-full items-center justify-between gap-2 sm:hidden">
+            <p className="text-xs text-white/85 wrap-anywhere">{institutionLabel}</p>
+            {hasDashboardMenu && connectionStatus}
+          </div>
         )}
       </div>
       {navigation && !navigation.connected && (
@@ -548,6 +571,7 @@ function AssessmentApp({
     onNavigate: station || assessment ? undefined : next => {
       setSection(next)
       setError('')
+      if (next !== section) window.scrollTo(0, 0)
     },
   }
 
@@ -637,7 +661,10 @@ function AssessmentApp({
     <div className="min-h-screen bg-background">
       {!assessment && header(busy, navigation)}
 
-      <main hidden={Boolean(assessment)} className={cn('mx-auto w-full px-4 py-8 pb-16 sm:px-6 sm:py-10', station ? 'max-w-4xl' : 'max-w-6xl')}>
+      <main
+        hidden={Boolean(assessment)}
+        className={cn('mx-auto w-full px-4 pt-8 sm:px-6 sm:py-10', station ? 'max-w-4xl pb-16' : 'max-w-6xl dashboard-content')}
+      >
         {error && (
           <Alert variant="destructive" role="alert" className="mb-6">
             <AlertCircle />
