@@ -16,6 +16,14 @@
         "role": "secondary",
         "displayName": "Verde operacional"
       },
+      "evaluation-partial": {
+        "role": "semantic",
+        "displayName": "Âmbar da avaliação"
+      },
+      "evaluation-zero": {
+        "role": "semantic",
+        "displayName": "Vermelho da avaliação"
+      },
       "background": {
         "role": "neutral",
         "displayName": "Fundo claro"

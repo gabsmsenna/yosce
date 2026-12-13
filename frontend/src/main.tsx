@@ -6,12 +6,8 @@ import {
   ArrowLeft,
   Building2,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  ClipboardCheck,
-  Clock,
-  FileCheck2,
   Loader2,
   Lock,
   LogOut,
@@ -24,7 +20,7 @@ import {
   Users,
 } from 'lucide-react'
 import { assessmentPath, demoRequest, institutionRequest } from './api'
-import type { ApiRequest, Assessment, DashboardStation, Station, Student } from './api'
+import type { ApiRequest, Assessment, DashboardStation, DashboardStudent, Station, Student } from './api'
 import { HttpError, activeAccount, endedEvent, lastAccount, login, logout, refresh, signedRequest, unavailable } from './session'
 import {
   clearLease, displayDraft, enqueue, finalizeDraft, forgetDraft, LocalDraftChanged, offlineEnabled,
@@ -35,22 +31,19 @@ import Management from './Management'
 import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashboard'
 import type { ExaminerNavigation, ExaminerSection } from './ExaminerDashboard'
 import { ConfirmDialog } from './ConfirmDialog'
+import { AssessmentWorkspace, EvaluationReview, EvaluationStudentPicker, evaluationSummary } from './AssessmentWorkspace'
 import darkLogo from './assets/yosce-dark.webp'
-import lightLogo from './assets/yosce-light.webp'
+import { Login } from './Login'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import './style.css'
-
-const decimal = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
-const scoreFormat = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 type FinalizedAssessment = {
   stationId: number
@@ -203,6 +196,9 @@ function AssessmentApp({
   const [consultationCode, setConsultationCode] = useState('')
   const [consultationResults, setConsultationResults] = useState<FinalizedAssessment[]>()
   const [notesDraft, setNotesDraft] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [roster, setRoster] = useState<DashboardStudent[]>()
+  const [completionNotice, setCompletionNotice] = useState<string>()
 
   useEffect(() => {
     setNotesDraft(assessment?.notes ?? '')
@@ -381,6 +377,16 @@ function AssessmentApp({
   }
 
   async function showAssessment(view: Assessment) {
+    if (assessment && (assessment.student.id !== view.student.id || assessment.station.id !== view.station.id)) {
+      await clearLease().catch(() => {})
+      setPrepared(undefined)
+      setSyncError('')
+      setStorageError('')
+      setSaveFailed(false)
+      setConflict(false)
+      setExpired(false)
+      setDiscarding(false)
+    }
     await adoptServer(view)
     const query = new URLSearchParams({ estacao: String(view.station.id), estudante: String(view.student.id) })
     if (tenant) query.set('instituicao', String(tenant))
@@ -408,7 +414,7 @@ function AssessmentApp({
 
   function review(stationId: number, studentId: number) {
     void run('Abrindo avaliação…', async () => {
-      showAssessment(await request<Assessment>(assessmentPath(stationId, studentId)))
+      await showAssessment(await request<Assessment>(assessmentPath(stationId, studentId)))
     })
   }
 
@@ -453,10 +459,37 @@ function AssessmentApp({
     }, () => setSaveFailed(true))
   }
 
-  const blockedFinalization = saveFailed || Boolean(prepared && (!connected || remaining || syncing || conflict || expired))
+  const blockedFinalization = saveFailed || !connected || Boolean(remaining || syncing || conflict || expired)
+  const notesDirty = Boolean(scope && assessment && notesDraft !== (assessment.notes ?? ''))
+  const leaveBlocked = Boolean(pending || syncing || remaining || conflict || saveFailed || notesDirty)
+
+  async function fetchRoster(stationId: number) {
+    const entries = await request<DashboardStation[]>('/dashboard')
+    setDashboard(entries)
+    setRoster(entries.find(entry => entry.station.id === stationId)?.students ?? [])
+  }
+
+  function openStudentPicker() {
+    if (!assessment || leaveBlocked || !connected) return
+    setRoster(undefined)
+    setCompletionNotice(undefined)
+    setPickerOpen(true)
+    void run('Carregando estudantes…', () => fetchRoster(assessment.station.id))
+  }
+
+  function switchStudent(item: DashboardStudent) {
+    if (!assessment || leaveBlocked || !connected || item.student.id === assessment.student.id) return
+    void run('Abrindo avaliação…', async () => {
+      const path = assessmentPath(assessment.station.id, item.student.id)
+      const view = await request<Assessment>(path, item.finalizedAt ? 'GET' : 'PUT')
+      await showAssessment(view)
+      setPickerOpen(false)
+      setCompletionNotice(undefined)
+    })
+  }
 
   function saveNotes() {
-    if (!assessment || !scope || pending || finalized || closed) return
+    if (!assessment || !scope || pending || finalized || closed || !connected || syncing || remaining || conflict || expired) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Salvando observação…', async () => {
       const saved = await request<Assessment>(path + '/notes', 'PUT', {
@@ -469,16 +502,19 @@ function AssessmentApp({
   }
 
   function finalize() {
-    if (!assessment || pending || blockedFinalization) return
+    if (!assessment || pending || blockedFinalization || count !== total || finalized || closed || summary?.score == null) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Finalizando…', async () => {
       try {
         const submit = () => request<Assessment>(path + '/finalization', 'PUT',
-          scope ? { revision: assessment.revision } : undefined)
+          scope ? { revision: assessment.revision, notes: notesDirty ? notesDraft : undefined } : undefined)
         const view = prepared ? await finalizeDraft(prepared.lease, assessment.revision, submit) : await submit()
         setAssessment(view)
         setPrepared(undefined)
         setConfirming(false)
+        setCompletionNotice(`Avaliação de ${view.student.name} finalizada.`)
+        setRoster(undefined)
+        setPickerOpen(true)
       } catch (failure) {
         if (prepared && (failure instanceof LocalDraftChanged || (failure instanceof HttpError && failure.status === 409))) {
           setConflict(true)
@@ -488,12 +524,13 @@ function AssessmentApp({
         }
         throw failure
       }
+      await fetchRoster(assessment.station.id)
     })
   }
 
-  const count = assessment ? Object.keys(assessment.answers).length : 0
+  const summary = assessment && evaluationSummary(assessment)
+  const count = summary?.answered ?? 0
   const total = assessment?.criteria.length ?? 0
-  const progressValue = total > 0 ? Math.round((count / total) * 100) : 0
   const finalized = Boolean(assessment?.finalizedAt)
   const closed = assessment?.station.status !== 'OPEN'
   const busy = Boolean(pending)
@@ -596,27 +633,9 @@ function AssessmentApp({
 
   return (
     <div className="min-h-screen bg-background">
-      {header(busy, navigation)}
+      {!assessment && header(busy, navigation)}
 
-      {assessment && (
-        <div className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-xs">
-          <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-1.5 px-4 py-3 sm:px-6">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-sm font-semibold text-foreground">{assessment.student.name}</span>
-              <Badge variant="outline" className="font-mono text-xs font-medium text-muted-foreground">
-                {assessment.student.registration}
-              </Badge>
-            </div>
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span className="font-medium text-foreground">{assessment.station.title}</span>
-              <span className="text-zinc-300">·</span>
-              <span>v{assessment.station.version}</span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <main className={cn("mx-auto w-full px-4 py-8 pb-16 sm:px-6 sm:py-10", assessment || station ? "max-w-4xl" : "max-w-6xl")}>
+      <main hidden={Boolean(assessment)} className={cn('mx-auto w-full px-4 py-8 pb-16 sm:px-6 sm:py-10', station ? 'max-w-4xl' : 'max-w-6xl')}>
         {error && (
           <Alert variant="destructive" role="alert" className="mb-6">
             <AlertCircle />
@@ -809,40 +828,93 @@ function AssessmentApp({
             </Card>
           </div>
         )}
+      </main>
 
-        {assessment && (
-          <div className="space-y-6">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                  {finalized ? 'Avaliação finalizada' : 'Checklist da estação'}
-                </h1>
-
-                <Badge role="status" variant={
-                  conflict || saveFailed ? 'destructive' : pending || syncing ? 'secondary' :
-                    !finalized && prepared && (remaining || !connected || expired) ? 'warning' : 'success'
-                }>
-                  {pending || syncing ? <Loader2 className="size-3.5 animate-spin" /> :
-                    conflict || saveFailed ? <AlertCircle className="size-3.5" /> : <CheckCircle2 className="size-3.5" />}
-                  {pending || (finalized ? 'Finalização confirmada pelo servidor' :
-                    conflict ? 'Conflito de sincronização' : expired ? 'Acesso offline expirado' :
-                      syncing ? 'Sincronizando respostas…' : saveFailed ? 'Salvamento sem confirmação' :
-                        remaining ? 'Rascunho salvo neste dispositivo' :
-                          prepared && !connected ? 'Sem conexão' : 'Rascunho salvo no servidor')}
-                </Badge>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="font-medium text-foreground">
-                    {count} de {total} critérios respondidos
-                  </span>
-                  <span className="text-muted-foreground">{progressValue}%</span>
-                </div>
-                <Progress value={progressValue} aria-label="Critérios respondidos" />
-              </div>
-            </div>
-
+      {assessment && summary && (
+        <>
+          <AssessmentWorkspace
+            key={`${assessment.station.id}:${assessment.student.id}`}
+            assessment={assessment}
+            summary={summary}
+            busy={busy}
+            locked={busy || finalized || confirming || closed || conflict || expired || (!connected && !prepared)}
+            connected={connected}
+            finalized={finalized}
+            closed={closed}
+            saving={busy || syncing}
+            saveStatus={pending || (finalized ? 'Finalização confirmada pelo servidor' :
+              conflict ? 'Conflito de sincronização' : expired ? 'Acesso offline expirado' :
+                syncing ? 'Sincronizando respostas…' : saveFailed ? 'Salvamento sem confirmação' :
+                  remaining ? 'Rascunho salvo neste dispositivo' :
+                    !connected ? 'Sem conexão' : 'Rascunho salvo no servidor')}
+            pendingPositions={new Set(prepared?.data.queue.map(change => change.position))}
+            backLabel={section === 'reports' ? 'Voltar a notas e relatórios' : 'Voltar às estações'}
+            leaveBlocked={leaveBlocked}
+            switchBlocked={leaveBlocked || !connected}
+            onBack={backToStations}
+            onSelectStudent={openStudentPicker}
+            onAnswer={save}
+            onConfirm={() => { setError(''); setConfirming(true) }}
+            canFinalize={!blockedFinalization && count === total && summary.score !== null}
+            finalizationHint={saveFailed ? 'Recarregue para conferir as respostas.' :
+              !connected ? 'Reconecte para finalizar.' :
+                blockedFinalization ? 'Aguarde a confirmação das respostas.' :
+                  count < total ? 'Responda aos critérios pendentes.' :
+                    summary.score === null ? 'O checklist precisa ter uma pontuação máxima positiva.' : undefined}
+            notesEditor={scope && (!finalized && !closed ? (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base">Observação adicional (opcional)</CardTitle>
+                    <CardDescription>
+                      Comentário clínico para conferência e devolutiva, sujeito à política institucional de visibilidade.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <textarea
+                      aria-label="Observação adicional"
+                      rows={3}
+                      maxLength={2000}
+                      disabled={busy || confirming || conflict || expired || !connected}
+                      value={notesDraft}
+                      onChange={e => setNotesDraft(e.target.value)}
+                      placeholder="Registre observações relevantes sobre o desempenho do estudante..."
+                      className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-zinc-50"
+                    />
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs text-muted-foreground">{notesDirty ? 'Salve a observação para voltar ou trocar de estudante.' : `${notesDraft.length} / 2000`}</span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy || confirming || conflict || expired || !connected || syncing || Boolean(remaining) || !notesDirty}
+                        onClick={saveNotes}
+          >
+            Salvar observação
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  ) : assessment.notes ? (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">Observações do examinador</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <p className="whitespace-pre-wrap text-sm text-foreground">{assessment.notes}</p>
+      </CardContent>
+    </Card>
+  ) : null)}
+          >
+            {error && !confirming && !pickerOpen && (
+              <Alert variant="destructive" role="alert">
+                <AlertCircle /><AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            {saveFailed && !notesDirty && (
+              <Button variant="outline" onClick={() => location.reload()}>
+                <RefreshCw /> Recarregar avaliação
+              </Button>
+            )}
             {storageError && <Alert variant="warning" role="status">
               <AlertCircle /><AlertDescription>{storageError}</AlertDescription>
             </Alert>}
@@ -874,26 +946,6 @@ function AssessmentApp({
               </Alert>
             )}
 
-            {assessment.score !== null && (
-              <Card aria-label="Resultado interno" className="border-emerald-200 bg-emerald-50/40">
-                <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-emerald-900">
-                      <FileCheck2 className="size-4 text-emerald-600" />
-                      Pontuação da estação
-                    </div>
-                    <p className="text-sm text-emerald-800/80">
-                      Conferência interna · Checklist versão {assessment.station.version}
-                    </p>
-                  </div>
-                  <div className="text-3xl font-semibold tracking-tight text-emerald-950">
-                    {scoreFormat.format(assessment.score)}{' '}
-                    <span className="text-base font-normal text-emerald-800/75">/ 10</span>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
             {closed && !finalized && (
               <Alert variant="warning" role="status">
                 <Lock />
@@ -902,215 +954,24 @@ function AssessmentApp({
                 </AlertDescription>
               </Alert>
             )}
-
-            <div className="space-y-3">
-              {assessment.criteria.map(criterion => {
-                const selectedOptionId = assessment.answers[criterion.position]
-                const selectedOption = criterion.options.find(opt => opt.id === selectedOptionId)
-                const isAnswered = selectedOption !== undefined
-                const isZeroSelected = isAnswered && selectedOption.points === 0
-                const locallyPending = prepared?.data.queue.some(change => change.position === criterion.position)
-                const locked = busy || finalized || confirming || closed || conflict || expired
-
-                return (
-                  <fieldset
-                    key={criterion.position}
-                    disabled={locked}
-                    className="rounded-xl border border-border bg-card p-5 transition-colors duration-150"
-                  >
-                    <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2">
-                      <legend className="text-sm font-semibold leading-snug text-foreground sm:text-base">
-                        <span className="mr-2 font-mono text-xs font-medium text-muted-foreground">
-                          {String(criterion.position).padStart(2, '0')}
-                        </span>
-                        {criterion.label}
-                      </legend>
-
-                      {isAnswered ? (
-                        <Badge variant={locallyPending ? 'warning' : isZeroSelected ? 'neutral' : 'success'}>
-                          <Check className="size-3" />
-                          {locallyPending ? 'Neste dispositivo' : 'Salvo'} · {decimal.format(selectedOption.points)}{' '}
-                          {selectedOption.points === 1 ? 'pt' : 'pts'}
-                        </Badge>
-                      ) : (
-                        <Badge variant="warning">
-                          <Clock className="size-3" />
-                          Pendente
-                        </Badge>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      {criterion.options.map(option => {
-                        const checked = selectedOptionId === option.id
-                        const zeroOption = option.points === 0
-
-                        return (
-                          <label
-                            key={option.id}
-                            className={cn(
-                              'relative flex min-h-14 items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-sm transition-colors duration-150',
-                              locked ? 'cursor-default' : 'cursor-pointer',
-                              checked && zeroOption
-                                ? 'border-zinc-900 bg-zinc-100 text-zinc-950 font-medium'
-                                : checked
-                                  ? 'border-primary bg-accent text-accent-foreground font-medium'
-                                  : locked
-                                    ? 'border-border bg-zinc-50/50 text-muted-foreground'
-                                    : 'border-border bg-card text-foreground hover:border-zinc-300 hover:bg-zinc-50',
-                            )}
-                          >
-                            <input
-                              type="radio"
-                              name={'criterion-' + criterion.position}
-                              checked={checked}
-                              onChange={() => save(criterion.position, option.id)}
-                              className="sr-only"
-                            />
-                            <span className="flex items-center gap-2.5">
-                              <span
-                                className={cn(
-                                  'flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors duration-150',
-                                  checked && zeroOption
-                                    ? 'border-zinc-900 bg-zinc-900 text-white'
-                                    : checked
-                                      ? 'border-primary bg-primary text-white'
-                                      : 'border-zinc-300 bg-card',
-                                )}
-                                aria-hidden="true"
-                              >
-                                {checked && <Check className="size-2.5 stroke-[3]" />}
-                              </span>
-                              <span className="leading-snug">{option.label}</span>
-                            </span>
-
-                            <span
-                              className={cn(
-                                'shrink-0 rounded-md px-2 py-0.5 text-xs font-medium',
-                                checked && zeroOption
-                                  ? 'bg-zinc-900 text-white'
-                                  : checked
-                                    ? 'bg-primary text-white'
-                                    : 'bg-zinc-100 text-muted-foreground',
-                              )}
-                            >
-                              {decimal.format(option.points)}{' '}
-                              {option.points === 1 ? 'ponto' : 'pontos'}
-                            </span>
-                          </label>
-                        )
-                      })}
-                    </div>
-                  </fieldset>
-                )
-              })}
-            </div>
-
-            {scope && (!finalized && !closed ? (
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">Observações da avaliação (opcional)</CardTitle>
-                  <CardDescription>
-                    Comentário clínico para conferência e devolutiva, sujeito à política institucional de visibilidade.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <textarea
-                    aria-label="Observações da avaliação"
-                    rows={3}
-                    maxLength={2000}
-                    disabled={busy || confirming || conflict || expired || !connected}
-                    value={notesDraft}
-                    onChange={e => setNotesDraft(e.target.value)}
-                    placeholder="Registre observações relevantes sobre o desempenho do estudante..."
-                    className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-zinc-50"
-                  />
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs text-muted-foreground">{notesDraft.length} / 2000</span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || confirming || conflict || expired || !connected || notesDraft === (assessment.notes ?? '')}
-                      onClick={saveNotes}
-                    >
-                      Salvar observação
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            ) : assessment.notes ? (
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">Observações do examinador</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="whitespace-pre-wrap text-sm text-foreground">{assessment.notes}</p>
-                </CardContent>
-              </Card>
-            ) : null)}
-
-            {finalized && (
-              <div className="flex justify-end pt-2">
-                <Button variant="outline" onClick={backToStations}>
-                  <ArrowLeft />
-                  {section === 'reports' ? 'Voltar a notas e relatórios' : 'Voltar às estações'}
-                </Button>
-              </div>
-            )}
-
-            {!finalized && !closed && (
-              <Card>
-                <CardContent className="flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
-                  {confirming ? (
-                    <>
-                      <p className="text-sm font-medium text-foreground">
-                        Confirma o envio? As respostas ficarão disponíveis apenas para consulta.
-                      </p>
-                      <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
-                        <Button variant="outline" disabled={busy} onClick={() => setConfirming(false)}>
-                          Voltar ao checklist
-                        </Button>
-                        <Button disabled={busy || blockedFinalization} onClick={finalize}>
-                          {busy ? <Loader2 className="animate-spin" /> : <ClipboardCheck />}
-                          Confirmar finalização
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-sm text-muted-foreground">
-                        {saveFailed
-                          ? 'Recarregue a avaliação para conferir as respostas salvas.'
-                          : blockedFinalization
-                            ? 'Aguarde a confirmação das respostas para finalizar.'
-                            : count < total
-                              ? 'Responda aos critérios pendentes para finalizar.'
-                              : 'Todos os critérios foram respondidos e salvos no servidor.'}
-                      </p>
-                      <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
-                        {saveFailed && (
-                          <Button variant="outline" onClick={() => location.reload()}>
-                            <RefreshCw />
-                            Recarregar avaliação
-                          </Button>
-                        )}
-                        <Button
-                          disabled={busy || count !== total || blockedFinalization}
-                          onClick={() => setConfirming(true)}
-                        >
-                          <ClipboardCheck />
-                          Finalizar avaliação
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            )}
-          </div>
-        )}
-      </main>
+          </AssessmentWorkspace>
+          {confirming && (
+            <EvaluationReview
+              assessment={assessment} summary={summary} notes={notesDraft} busy={busy}
+              blocked={blockedFinalization} error={error}
+              onCancel={() => { setConfirming(false); setError('') }} onSubmit={finalize}
+            />
+          )}
+          {pickerOpen && (
+            <EvaluationStudentPicker
+              current={assessment.student.id} roster={roster} notice={completionNotice} loading={busy}
+              closed={closed} canOpen={connected && !leaveBlocked} error={error}
+              onClose={() => { setPickerOpen(false); setError('') }}
+              onRetry={openStudentPicker} onOpen={switchStudent}
+            />
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -1125,8 +986,6 @@ function AuthenticatedApp() {
   const [pending, setPending] = useState(true)
   const [coordinate, setCoordinate] = useState(false)
   const [error, setError] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
 
   async function loadInstitutions() {
     const available = await signedRequest<Institution[]>('/institutions')
@@ -1183,15 +1042,13 @@ function AuthenticatedApp() {
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  async function enter(event: FormEvent) {
-    event.preventDefault()
+  async function enter(email: string, password: string, keepSignedIn: boolean) {
     if (pending) return
     setPending(true)
     setError('')
     try {
-      await login(email, password)
+      await login(email, password, keepSignedIn)
       await clearLease().catch(() => {})
-      setPassword('')
       await loadInstitutions()
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Não foi possível entrar.')
@@ -1281,6 +1138,8 @@ function AuthenticatedApp() {
     )
   }
 
+  if (!institutions) return <Login pending={pending} error={error} onLogin={enter} />
+
   return (
     <div className="min-h-screen bg-background">
       {header()}
@@ -1292,87 +1151,40 @@ function AuthenticatedApp() {
           </Alert>
         )}
 
-        {institutions ? (
-          <div className="space-y-4">
-            <div className="space-y-1">
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground">Selecionar instituição</h1>
-              <p className="text-sm text-muted-foreground">
-                Escolha o ambiente institucional em que você deseja atuar.
-              </p>
-            </div>
-            {institutions.length === 0 ? (
-              <Card>
-                <CardContent className="flex items-center gap-3 py-6 text-sm text-muted-foreground">
-                  <Users className="size-4" />
-                  Você não tem vínculos ativos.
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-                {institutions.map(item => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    disabled={pending}
-                    onClick={() => choose(item)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-150 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <span className="font-medium text-foreground">{item.name}</span>
-                    <span className="inline-flex items-center gap-1 text-sm font-medium text-primary">
-                      Selecionar
-                      <ChevronRight className="size-4" />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">Selecionar instituição</h1>
+            <p className="text-sm text-muted-foreground">
+              Escolha o ambiente institucional em que você deseja atuar.
+            </p>
           </div>
-        ) : (
-          <Card>
-            <CardHeader>
-              <img src={lightLogo} width={340} height={106} alt="yosce" className="mb-2 h-auto w-28" />
-              <CardTitle className="text-xl">Acesso do avaliador</CardTitle>
-              <CardDescription>
-                Entre com suas credenciais institucionais para avaliar ou preparar provas OSCE.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form className="space-y-4" onSubmit={enter}>
-                <div className="space-y-2">
-                  <Label htmlFor="login-email">E-mail</Label>
-                  <Input
-                    id="login-email"
-                    type="email"
-                    autoComplete="username"
-                    value={email}
-                    required
-                    maxLength={320}
-                    placeholder="avaliador@faculdade.edu.br"
-                    disabled={pending}
-                    onChange={event => setEmail(event.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="login-password">Senha</Label>
-                  <Input
-                    id="login-password"
-                    type="password"
-                    autoComplete="current-password"
-                    value={password}
-                    required
-                    maxLength={256}
-                    disabled={pending}
-                    onChange={event => setPassword(event.target.value)}
-                  />
-                </div>
-                <Button type="submit" className="w-full" disabled={pending}>
-                  {pending && <Loader2 className="animate-spin" />}
-                  {pending ? 'Aguarde…' : 'Entrar'}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-        )}
+          {institutions.length === 0 ? (
+            <Card>
+              <CardContent className="flex items-center gap-3 py-6 text-sm text-muted-foreground">
+                <Users className="size-4" />
+                Você não tem vínculos ativos.
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
+              {institutions.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={pending}
+                  onClick={() => choose(item)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-150 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="font-medium text-foreground">{item.name}</span>
+                  <span className="inline-flex items-center gap-1 text-sm font-medium text-primary">
+                    Selecionar
+                    <ChevronRight className="size-4" />
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </main>
     </div>
   )

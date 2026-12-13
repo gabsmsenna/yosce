@@ -1,0 +1,291 @@
+import { useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronDown, CircleCheck, CircleX, ClipboardCheck, Contrast, Loader2, Wifi, WifiOff } from 'lucide-react'
+import type { Assessment, DashboardStudent } from './api'
+import { ConfirmDialog } from './ConfirmDialog'
+import darkLogo from './assets/yosce-dark.webp'
+import lightLogo from './assets/yosce-light.webp'
+import { Badge } from './components/ui/badge'
+import { Button } from './components/ui/button'
+import { Progress } from './components/ui/progress'
+import { cn } from './lib/utils'
+
+const number = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
+const outcomes = {
+  complete: { label: 'Realizado', icon: CircleCheck, button: 'border-station-action bg-station-action text-white', card: 'border-station-action', summary: 'bg-emerald-50 text-emerald-900' },
+  partial: { label: 'Parcial', icon: Contrast, button: 'border-evaluation-partial bg-evaluation-partial text-white', card: 'border-evaluation-partial', summary: 'bg-amber-50 text-amber-950' },
+  zero: { label: 'Não realizado', icon: CircleX, button: 'border-evaluation-zero bg-evaluation-zero text-white', card: 'border-evaluation-zero', summary: 'bg-red-50 text-red-950' },
+}
+
+function outcome(points: number, maximum: number) {
+  return points === 0 ? 'zero' : points === maximum ? 'complete' : 'partial'
+}
+
+export function evaluationSummary({ criteria, answers }: Assessment) {
+  const groups = { complete: { count: 0, cents: 0 }, partial: { count: 0, cents: 0 }, zero: { count: 0, cents: 0 } }
+  let earned = 0
+  let maximum = 0
+  let answered = 0
+  for (const criterion of criteria) {
+    const max = Math.max(0, ...criterion.options.map(option => option.points))
+    maximum += Math.round(max * 100)
+    const choice = criterion.options.find(option => option.id === answers[criterion.position])
+    if (!choice) continue
+    answered++
+    const cents = Math.round(choice.points * 100)
+    const group = groups[outcome(choice.points, max)]
+    group.count++
+    group.cents += cents
+    earned += cents
+  }
+
+  // Match the server's decimal HALF_UP calculation on cent values.
+  const score = maximum ? Math.floor((earned * 2000 + maximum) / (2 * maximum)) / 100 : null
+  return { groups, score, answered }
+}
+
+export function AssessmentWorkspace({
+  assessment, summary, busy, locked, connected, finalized, closed, saving,
+  pendingPositions, saveStatus, backLabel, leaveBlocked, switchBlocked,
+  onBack, onSelectStudent, onAnswer, onConfirm, canFinalize, finalizationHint, children, notesEditor,
+}: {
+  assessment: Assessment
+  summary: ReturnType<typeof evaluationSummary>
+  busy: boolean
+  locked: boolean
+  connected: boolean
+  finalized: boolean
+  closed: boolean
+  saving: boolean
+  pendingPositions: Set<number>
+  saveStatus: string
+  backLabel: string
+  leaveBlocked: boolean
+  switchBlocked: boolean
+
+  onBack: () => void
+  onSelectStudent: () => void
+  onAnswer: (position: number, optionId: number) => void
+  onConfirm: () => void
+  canFinalize: boolean
+  finalizationHint?: string
+  children?: ReactNode
+  notesEditor?: ReactNode
+}) {
+  const { answered, score } = summary
+  const total = assessment.criteria.length
+  const displayedScore = assessment.score ?? score
+  const student = (
+    <span className="min-w-0 text-left">
+      <span className="block font-semibold wrap-anywhere">{assessment.student.name}</span>
+      <span className="block text-xs text-white/75">
+        {assessment.student.registration} · {finalized ? 'Avaliação finalizada' : closed ? 'Prova encerrada' : `${answered}/${total} respondidos`}
+      </span>
+    </span>
+  )
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-background">
+      <header className="shrink-0 bg-primary text-white [--ring:#fff]">
+        <div className="mx-auto grid max-w-5xl grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-6 md:grid-cols-[auto_auto_minmax(0,1fr)_auto_auto]">
+          <Button variant="outline" aria-label={backLabel} title={backLabel} onClick={onBack} disabled={leaveBlocked} className="min-h-12 min-w-12 rounded-lg border-white/20 bg-white/8 p-0 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+            <ArrowLeft />
+          </Button>
+          <img src={darkLogo} width={340} height={112} className="h-auto w-20 sm:w-24" alt="yosce" />
+          <div className="col-span-3 col-start-1 row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1 md:border-l md:border-white/20 md:pl-3">
+            <h1 className="text-base leading-snug font-semibold tracking-tight wrap-anywhere md:text-lg">{assessment.station.title}</h1>
+            <p className="text-xs text-white/75">Checklist v{assessment.station.version}</p>
+          </div>
+          <button
+            type="button"
+            aria-label={`Selecionar estudante. Atual: ${assessment.student.name}, ${assessment.student.registration}`}
+            aria-haspopup="dialog"
+            onClick={onSelectStudent}
+            disabled={switchBlocked}
+            className="col-span-3 flex min-h-12 min-w-0 items-center justify-between gap-3 rounded-lg border border-white/20 bg-white/6 px-3 py-1.5 text-sm hover:bg-white/12 disabled:opacity-85 md:col-span-1 md:max-w-64"
+          >
+            {student}
+            <ChevronDown aria-hidden className="size-4 shrink-0 text-white/80" />
+          </button>
+          <span className={cn('col-start-3 row-start-1 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/8 px-2.5 py-1 text-xs font-medium md:col-start-5', !connected && 'text-brand-light')}>
+            {connected ? <Wifi aria-hidden className="size-3.5" /> : <WifiOff aria-hidden className="size-3.5" />}
+            {connected ? 'Online' : 'Sem conexão'}
+          </span>
+        </div>
+      </header>
+
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-4xl space-y-4 px-4 py-5 sm:px-6 sm:py-7">
+          {children}
+          {assessment.criteria.map(criterion => {
+            const maximum = Math.max(0, ...criterion.options.map(option => option.points))
+            const selected = criterion.options.find(option => option.id === assessment.answers[criterion.position])
+            const answeredStyle = selected && outcomes[outcome(selected.points, maximum)]
+            return (
+              <fieldset key={criterion.position} disabled={locked} className={cn('min-w-0 rounded-xl border bg-card p-4 sm:p-5', answeredStyle?.card)}>
+                <legend className="sr-only">{criterion.position}. {criterion.label}</legend>
+                <div className="mb-4 grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2.5">
+                  <span aria-hidden className="rounded-md border bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">
+                    {String(criterion.position).padStart(2, '0')}
+                  </span>
+                  <p aria-hidden className="min-w-0 text-sm leading-snug font-semibold wrap-anywhere sm:text-base">{criterion.label}</p>
+                  <Badge variant="secondary" aria-label={`Máximo de ${number.format(maximum)} pontos`} className="px-2">{number.format(maximum)} pts</Badge>
+                  {pendingPositions.has(criterion.position) && (
+                    <span className="col-start-2 text-xs font-medium text-amber-800">Salvo neste dispositivo</span>
+                  )}
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {[...criterion.options].sort((left, right) => right.points - left.points).map(option => {
+                    const state = outcomes[outcome(option.points, maximum)]
+                    const Icon = state.icon
+                    const checked = selected?.id === option.id
+                    return (
+                      <label key={option.id} className={cn(
+                        'relative flex min-h-14 min-w-0 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors duration-150 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring',
+                        checked ? state.button : 'border-input bg-card text-foreground',
+                        !locked && 'cursor-pointer',
+                        !locked && !checked && 'hover:border-primary hover:bg-muted',
+                      )}>
+                        <input type="radio" name={`criterion-${criterion.position}`} checked={checked} onChange={() => onAnswer(criterion.position, option.id)} className="sr-only" />
+                        <Icon aria-hidden className="size-4 shrink-0" />
+                        <span className="min-w-0 wrap-anywhere">{option.label}</span>
+                        <span className={cn('shrink-0 text-xs', checked ? 'text-white' : 'text-muted-foreground')}>{number.format(option.points)} pts</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </fieldset>
+            )
+          })}
+          {notesEditor}
+        </div>
+      </main>
+
+      <footer className="shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-6 sm:px-6">
+          <div className="min-w-0 space-y-1.5">
+            <p className="text-xs font-semibold sm:text-sm">{answered} de {total} critérios respondidos</p>
+            <Progress value={total ? (answered / total) * 100 : 0} aria-label="Critérios respondidos" className="h-1.5 max-w-64 [&>div]:bg-station-action" />
+            <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {saving && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />}
+              {saveStatus}
+            </p>
+          </div>
+          <div className="border-l pl-3 sm:pl-5">
+            <p className="text-xs font-medium text-muted-foreground">{finalized ? 'Nota final' : 'Nota parcial'}</p>
+            <p className="text-lg font-semibold text-primary sm:text-xl">{displayedScore === null ? '—' : number.format(displayedScore)} <span className="text-xs font-medium text-muted-foreground">/ 10</span></p>
+          </div>
+          {!finalized && !closed && (
+            <div className="col-span-2 flex flex-col items-stretch gap-1 sm:col-span-1 sm:max-w-64">
+              <Button disabled={busy || !canFinalize} onClick={onConfirm} aria-describedby={finalizationHint ? 'assessment-finish-hint' : undefined} className="min-h-12">
+                Finalizar avaliação <ClipboardCheck />
+              </Button>
+              {finalizationHint && <p id="assessment-finish-hint" className="text-xs text-muted-foreground">{finalizationHint}</p>}
+            </div>
+          )}
+        </div>
+      </footer>
+    </div>
+  )
+}
+
+export function EvaluationReview({ assessment, summary, notes, busy, blocked, onCancel, onSubmit, error }: {
+  assessment: Assessment
+  summary: ReturnType<typeof evaluationSummary>
+  notes: string
+  busy: boolean
+  blocked: boolean
+  onCancel: () => void
+  onSubmit: () => void
+  error: string
+}) {
+  return (
+    <ConfirmDialog title="Resumo da avaliação" onClose={() => { if (!busy) onCancel() }} actions={<>
+      <Button autoFocus variant="outline" onClick={onCancel} disabled={busy}>Voltar e revisar</Button>
+      <Button disabled={busy || blocked} onClick={onSubmit}>{busy && <Loader2 className="animate-spin" />} Confirmar finalização</Button>
+    </>}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+        <img src={lightLogo} width={340} height={106} className="h-auto w-20" alt="yosce" />
+        <span className="text-sm text-muted-foreground wrap-anywhere">{assessment.station.title}</span>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-semibold wrap-anywhere">{assessment.student.name}</p>
+          <p className="text-xs text-muted-foreground">{assessment.student.registration}</p>
+        </div>
+        <div className="rounded-lg border bg-muted px-4 py-2">
+          <p className="text-xs font-medium text-muted-foreground">Nota prevista</p>
+          <p className="text-xl font-semibold text-primary">{summary.score === null ? '—' : number.format(summary.score)} <span className="text-sm font-medium text-muted-foreground">/ 10</span></p>
+        </div>
+      </div>
+      <dl className="grid gap-2 sm:grid-cols-3" aria-label="Pontuação por categoria">
+        {(Object.keys(outcomes) as (keyof typeof outcomes)[]).map(kind => {
+          const { label, icon: Icon, summary: tone } = outcomes[kind]
+          const { count, cents } = summary.groups[kind]
+          return (
+            <div key={kind} className={cn('rounded-lg border p-3', tone)}>
+              <dt className="flex items-center gap-1.5 text-xs font-medium"><Icon aria-hidden className="size-4 shrink-0" /> {label}</dt>
+              <dd className="mt-1 text-sm font-semibold">{count} {count === 1 ? 'critério' : 'critérios'}</dd>
+              <dd className="text-xs">{number.format(cents / 100)} pts do checklist</dd>
+            </div>
+          )
+        })}
+      </dl>
+      {notes.trim() && (
+        <div className="space-y-1">
+          <h3 className="text-sm font-medium">Observação adicional</h3>
+          <p className="rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere">{notes.trim()}</p>
+        </div>
+      )}
+      <p className="text-sm text-muted-foreground">Após a confirmação, a avaliação ficará disponível apenas para consulta.</p>
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+    </ConfirmDialog>
+  )
+}
+
+export function EvaluationStudentPicker({ current, roster, notice, loading, canOpen, closed, error, onClose, onRetry, onOpen }: {
+  current: number
+  roster?: DashboardStudent[]
+  notice?: string
+  loading: boolean
+  canOpen: boolean
+  closed: boolean
+  error: string
+  onClose: () => void
+  onRetry: () => void
+  onOpen: (item: DashboardStudent) => void
+}) {
+  const [target, setTarget] = useState<DashboardStudent>()
+  return (
+    <ConfirmDialog title="Selecionar estudante" onClose={onClose} actions={<>
+      <Button autoFocus variant="outline" onClick={onClose}>Voltar ao checklist</Button>
+      {target && <Button disabled={loading || !canOpen} onClick={() => onOpen(target)}>{target.finalizedAt ? 'Revisar avaliação' : 'Abrir avaliação'}</Button>}
+    </>}>
+      {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {loading && !roster && <p role="status" className="text-sm text-muted-foreground">Carregando estudantes…</p>}
+      {!roster && error && <Button variant="outline" disabled={loading || !canOpen} onClick={onRetry}>Tentar novamente</Button>}
+      {roster && !roster.length && <p className="text-sm text-muted-foreground">Nenhum estudante disponível para esta estação.</p>}
+      {Boolean(roster?.length) && (
+        <ul aria-label="Estudantes da estação" className="divide-y rounded-lg border">
+          {roster?.map(item => (
+            <li key={item.student.id}>
+              <button
+                type="button"
+                disabled={item.student.id === current || (closed && !item.finalizedAt) || loading}
+                aria-pressed={target?.student.id === item.student.id}
+                onClick={() => setTarget(item)}
+                className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted focus-visible:-outline-offset-2 aria-pressed:bg-accent disabled:text-muted-foreground"
+              >
+                <span className="min-w-0 text-sm font-medium wrap-anywhere">{item.student.name} <span className="block text-xs text-muted-foreground">{item.student.registration}</span></span>
+                <Badge variant={item.finalizedAt ? 'success' : item.ownDraft ? 'warning' : 'secondary'}>
+                  {item.student.id === current ? 'Atual' : item.finalizedAt ? 'Finalizada' : item.ownDraft ? 'Em andamento' : 'Pendente'}
+                </Badge>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </ConfirmDialog>
+  )
+}

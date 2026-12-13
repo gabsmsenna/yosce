@@ -226,16 +226,21 @@ public class AssessmentService {
         Submission submission = submission(tenant, examiner, stationId, studentId, true);
         requireDraft(submission);
         requireRevision(submission, revision);
-        String cleaned = notes == null || notes.isBlank() ? null : notes.strip();
-        if (cleaned != null && cleaned.length() > 2000) {
-            throw AssessmentFailure.invalid("A observação deve ter no máximo 2000 caracteres.");
-        }
+        String cleaned = cleanNotes(notes);
         Submission saved = db.sql("""
             update assessment set notes = ?, revision = revision + 1
             where tenant_id = ? and station_id = ? and student_id = ?
             returning examiner_id, finalized_at, score, revision, notes
             """).params(cleaned, tenant, stationId, studentId).query(Submission.class).single();
         return view(tenant, station, studentId, saved);
+    }
+
+    private static String cleanNotes(String notes) {
+        String cleaned = notes == null || notes.isBlank() ? null : notes.strip();
+        if (cleaned != null && cleaned.length() > 2000) {
+            throw AssessmentFailure.invalid("A observação deve ter no máximo 2000 caracteres.");
+        }
+        return cleaned;
     }
 
     @Transactional
@@ -294,11 +299,11 @@ public class AssessmentService {
 
     @Transactional
     public View finish(long tenant, long examiner, long stationId, long studentId) {
-        return finish(tenant, examiner, stationId, studentId, null);
+        return finish(tenant, examiner, stationId, studentId, null, null);
     }
 
     @Transactional
-    public View finish(long tenant, long examiner, long stationId, long studentId, Long revision) {
+    public View finish(long tenant, long examiner, long stationId, long studentId, Long revision, String notes) {
         Station station = station(tenant, examiner, stationId);
         Submission before = submission(tenant, examiner, stationId, studentId, true);
         requireRevision(before, revision);
@@ -308,11 +313,12 @@ public class AssessmentService {
         requireOpen(station);
         View draft = view(tenant, station, studentId, before);
         BigDecimal score = StationScore.calculate(draft.criteria(), draft.answers());
+        String finalNotes = notes == null ? before.notes() : cleanNotes(notes);
         Submission finalRecord = db.sql("""
-            update assessment set score = ?, finalized_at = current_timestamp
+            update assessment set score = ?, notes = ?, finalized_at = current_timestamp
             where tenant_id = ? and station_id = ? and student_id = ?
             returning examiner_id, finalized_at, score, revision, notes
-            """).params(score, tenant, stationId, studentId).query(Submission.class).single();
+            """).params(score, finalNotes, tenant, stationId, studentId).query(Submission.class).single();
         return new View(station, draft.student(), draft.criteria(), draft.answers(), finalRecord.finalizedAt(), score,
             finalRecord.revision(), finalRecord.notes());
     }

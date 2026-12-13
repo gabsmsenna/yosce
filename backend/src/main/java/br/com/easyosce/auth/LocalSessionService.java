@@ -47,11 +47,11 @@ class LocalSessionService {
 
     record Account(UUID id, String passwordHash, boolean active) {}
     record Session(UUID id, UUID accountId, OffsetDateTime expiresAt, OffsetDateTime revokedAt,
-                   String currentHash, boolean active) {}
-    record Tokens(String accessToken, Instant accessExpiresAt, String refreshToken, Instant sessionExpiresAt, UUID accountId) {}
+                   String currentHash, boolean active, boolean keepSignedIn) {}
+    record Tokens(String accessToken, Instant accessExpiresAt, String refreshToken, Instant sessionExpiresAt, UUID accountId, boolean keepSignedIn) {}
 
     @Transactional
-    public Tokens login(String email, String password, String previousRefresh) {
+    public Tokens login(String email, String password, String previousRefresh, boolean keepSignedIn) {
         limitLoginAttempts();
         if (email == null || password == null || email.length() > 320 || password.length() > 256) {
             throw badCredentials();
@@ -67,10 +67,10 @@ class LocalSessionService {
         UUID id = UUID.randomUUID();
         String refresh = randomToken();
         String hash = hash(refresh);
-        db.sql("insert into evaluator_session (id, account_id, expires_at, current_hash) values (?, ?, ?, ?)")
-            .params(id, account.id(), expiresAt.atOffset(ZoneOffset.UTC), hash).update();
+        db.sql("insert into evaluator_session (id, account_id, expires_at, current_hash, keep_signed_in) values (?, ?, ?, ?, ?)")
+            .params(id, account.id(), expiresAt.atOffset(ZoneOffset.UTC), hash, keepSignedIn).update();
         insertRefresh(id, hash);
-        return tokens(id, account.id(), refresh, expiresAt, now);
+        return tokens(id, account.id(), refresh, expiresAt, now, keepSignedIn);
     }
 
     @Transactional
@@ -92,7 +92,7 @@ class LocalSessionService {
         insertRefresh(session.id(), nextHash);
         db.sql("update evaluator_session set current_hash = ? where id = ?").params(nextHash, session.id()).update();
         return tokens(session.id(), session.accountId(), successor, session.expiresAt().toInstant(),
-            now.truncatedTo(ChronoUnit.SECONDS));
+            now.truncatedTo(ChronoUnit.SECONDS), session.keepSignedIn());
     }
 
     @Transactional
@@ -105,7 +105,7 @@ class LocalSessionService {
 
     private Session lockSession(String hash) {
         return db.sql("""
-            select s.id, s.account_id, s.expires_at, s.revoked_at, s.current_hash, a.active
+            select s.id, s.account_id, s.expires_at, s.revoked_at, s.current_hash, a.active, s.keep_signed_in
             from evaluator_refresh_token t join evaluator_session s on s.id = t.session_id
             join evaluator_account a on a.id = s.account_id
             where t.token_hash = ? for update of s
@@ -121,7 +121,7 @@ class LocalSessionService {
         db.sql("insert into evaluator_refresh_token (token_hash, session_id) values (?, ?)").params(hash, id).update();
     }
 
-    private Tokens tokens(UUID id, UUID account, String refresh, Instant sessionExpiry, Instant now) {
+    private Tokens tokens(UUID id, UUID account, String refresh, Instant sessionExpiry, Instant now, boolean keepSignedIn) {
         Instant accessExpiry = now.plus(ACCESS_LIFETIME);
         if (accessExpiry.isAfter(sessionExpiry)) accessExpiry = sessionExpiry;
         JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -130,7 +130,7 @@ class LocalSessionService {
             .issuedAt(now).expiresAt(accessExpiry).build();
         String access = jwt.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
             .getTokenValue();
-        return new Tokens(access, accessExpiry, refresh, sessionExpiry, account);
+        return new Tokens(access, accessExpiry, refresh, sessionExpiry, account, keepSignedIn);
     }
 
     private synchronized void limitLoginAttempts() {

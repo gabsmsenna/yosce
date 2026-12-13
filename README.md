@@ -70,7 +70,7 @@ Entre com **avaliador@example.test** e a senha fictícia **osce-avaliacao-demo**
 | Faculdade demonstração | Acolhimento inicial | `OSCE-A7K9` |
 | Instituição Horizonte | Comunicação clínica | `OSCE-B6M2` |
 
-A conta **visitante@example.test** usa a mesma senha fictícia e tem vínculo apenas com a Instituição Horizonte. Cada avaliação existente continua vinculada ao seu autor. O perfil autenticado usa um JWT de acesso de até 15 minutos e renova a sessão em HTTPS por até 8 horas desde o login. O navegador precisa oferecer Web Locks para coordenar a renovação entre abas. O script cria as credenciais da aplicação e a chave de assinatura em `.local/`, fora do Git.
+A conta **visitante@example.test** usa a mesma senha fictícia e tem vínculo apenas com a Instituição Horizonte. Cada avaliação existente continua vinculada ao seu autor. O perfil autenticado usa um JWT de acesso de até 15 minutos e renova a sessão em HTTPS por até 8 horas desde o login. A opção **Manter conectado neste aparelho durante a prova** torna o cookie persistente até esse limite. Ao desmarcar, o navegador recebe um cookie de sessão. O navegador precisa oferecer Web Locks para coordenar a renovação entre abas. O script cria as credenciais da aplicação e a chave de assinatura em `.local/`, fora do Git.
 
 Com o perfil e a interface autenticados em execução, rode o teste de integração.
 
@@ -91,6 +91,8 @@ Use a mesma [demonstração em HTTPS](#executar-a-segunda-fatia-com-login). Entr
 4. Abra a prova e entre como **avaliador@example.test**. Selecione a Faculdade demonstração e a estação criada. Selecione o estudante na lista da estação e confirme a identidade para finalizar o checklist. A busca pelo código também está disponível.
 
 Em **Preparar avaliação → Turmas**, a coordenação pode cadastrar turmas, editar seus nomes e vincular estudantes da instituição. O avaliador encontra esses grupos em **Turmas e alunos** e pode buscar as próprias estações pelo nome da turma. Durante a aplicação, a lista de elegíveis continua sendo a configurada na estação. Em **Notas e relatórios**, a média considera as avaliações finalizadas pelo próprio avaliador nas estações atribuídas.
+
+Durante a avaliação, a nota parcial usa o total máximo do checklist para calcular a nota de 0 a 10. Após responder todos os critérios e sincronizar as respostas, use **Finalizar avaliação** para revisar a nota, os pontos por categoria e a observação. A confirmação salva a nota e a observação juntas. Em seguida, o seletor permite escolher outro estudante da mesma estação.
 
 Com os serviços autenticados em execução, rode `python3 scripts/smoke-management.py` para testar a transição da coordenação para a avaliação.
 

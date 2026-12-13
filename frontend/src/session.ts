@@ -70,9 +70,9 @@ function coordinated<T>(work: () => Promise<T>) {
   return navigator.locks.request('easy-osce-session', work)
 }
 
-export function login(email: string, password: string) {
+export function login(email: string, password: string, keepSignedIn: boolean) {
   return coordinated(async () => {
-    access = await (await authRequest('login', { email, password })).json() as Access
+    access = await (await authRequest('login', { email, password, keepSignedIn })).json() as Access
     setPreference(accountMarker, access.accountId)
     signedOut = false
     setPreference(localSignOut, null)

@@ -1786,6 +1786,10 @@ components:
           type: string
           format: password
           maxLength: 256
+        keepSignedIn:
+          type: boolean
+          default: true
+          description: Define se o cookie persiste ao fechar o navegador. O limite da sessão é de oito horas.
     Access:
       type: object
       required:
@@ -2254,6 +2258,10 @@ components:
         revision:
           type: integer
           minimum: 0
+        notes:
+          type: [string, 'null']
+          maxLength: 2000
+          description: Observação salva junto da finalização. Ausente ou nula preserva a anterior. Uma cadeia vazia limpa o texto.
     ReconciliationCounts:
       type: object
       required: [expected, finalized, drafts, pending, absent, cancelled]

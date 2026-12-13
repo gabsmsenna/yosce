@@ -22,7 +22,7 @@ class AuthController {
         this.origin = origin;
     }
 
-    record Credentials(String email, String password) {}
+    record Credentials(String email, String password, Boolean keepSignedIn) {}
     record Access(String accessToken, Instant expiresAt, java.util.UUID accountId) {}
 
     @PostMapping("/login")
@@ -31,7 +31,8 @@ class AuthController {
                             @CookieValue(name = COOKIE, required = false) String refresh,
                             @RequestBody Credentials credentials) {
         verifyBrowser(requestOrigin, intent);
-        return authenticated(sessions.login(credentials.email(), credentials.password(), refresh));
+        return authenticated(sessions.login(credentials.email(), credentials.password(), refresh,
+            !Boolean.FALSE.equals(credentials.keepSignedIn())));
     }
 
     @PostMapping("/refresh")
@@ -67,12 +68,14 @@ class AuthController {
     private static ResponseEntity<Access> authenticated(LocalSessionService.Tokens tokens) {
         Duration remaining = Duration.between(Instant.now(), tokens.sessionExpiresAt());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header(HttpHeaders.SET_COOKIE,
-            cookie(tokens.refreshToken(), remaining.isNegative() ? Duration.ZERO : remaining))
+            cookie(tokens.refreshToken(), tokens.keepSignedIn() ? remaining : null))
             .body(new Access(tokens.accessToken(), tokens.accessExpiresAt(), tokens.accountId()));
     }
 
     private static String cookie(String token, Duration maxAge) {
-        return ResponseCookie.from(COOKIE, token).httpOnly(true).secure(true).sameSite("Strict")
-            .path("/api/v1/auth").maxAge(maxAge).build().toString();
+        var cookie = ResponseCookie.from(COOKIE, token).httpOnly(true).secure(true).sameSite("Strict")
+            .path("/api/v1/auth");
+        if (maxAge != null) cookie.maxAge(maxAge.isNegative() ? Duration.ZERO : maxAge);
+        return cookie.build().toString();
     }
 }

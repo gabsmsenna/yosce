@@ -119,6 +119,14 @@ def check_session():
     client.request("/institutions", expected=401)
     client.session("refresh", expected=401)
 
+    for keep_signed_in in (False, True):
+        choice = {**credentials, "keepSignedIn": keep_signed_in}
+        cookie = SimpleCookie(client.session("login", choice)["Set-Cookie"])["osce_refresh"]
+        assert bool(cookie["max-age"]) == keep_signed_in
+        renewed = SimpleCookie(client.session("refresh")["Set-Cookie"])["osce_refresh"]
+        assert bool(renewed["max-age"]) == keep_signed_in
+        client.session("logout", expected=204)
+
 
 def check_assessment():
     client = Client()
@@ -176,7 +184,11 @@ def check_assessment():
         client.request(path + "/answers/3", "PUT", {"optionId": 3})
         client.request(path + "/finalization", "PUT", {"revision": 0}, expected=409)
         current = client.request(path)[0]["revision"]
-        final = client.request(path + "/finalization", "PUT", {"revision": current})[0]
+        finalization = {"revision": current, "notes": " Observação do examinador "}
+        client.request(path + "/finalization", "PUT", {**finalization, "notes": "a" * 2001}, expected=422)
+        assert client.request(path)[0]["finalizedAt"] is None
+        final = client.request(path + "/finalization", "PUT", finalization)[0]
+        assert final["notes"] == "Observação do examinador"
         assert final["score"] == 5 and final == client.request(
             path + "/finalization", "PUT", {"revision": current})[0]
         client.request(path + "/answers/1", "PUT", {"optionId": 3}, expected=409)

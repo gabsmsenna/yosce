@@ -111,3 +111,16 @@
     background: #677f8b;
   }
 }
+
+@theme {
+  --color-evaluation-partial: #965313;
+  --color-evaluation-zero: #a83b2d;
+}
+
+.login-page {
+  background-color: var(--background);
+  background-image:
+    linear-gradient(to bottom, color-mix(in srgb, var(--primary) 3%, transparent) 1px, transparent 1px),
+    linear-gradient(to right, color-mix(in srgb, var(--primary) 3%, transparent) 1px, transparent 1px);
+  background-size: 52px 52px;
+}

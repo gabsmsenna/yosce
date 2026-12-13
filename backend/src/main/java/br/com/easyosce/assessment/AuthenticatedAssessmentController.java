@@ -105,14 +105,15 @@ class AuthenticatedAssessmentController {
         return access.within(jwt, tenant, examiner -> assessments.sync(tenant, examiner, station, student, operation, change));
     }
 
-    record Finalization(Long revision) {}
+    record Finalization(Long revision, String notes) {}
 
     @PutMapping(ASSESSMENT + "/finalization")
     AssessmentService.View finish(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                    @PathVariable long station, @PathVariable long student,
                                    @RequestBody(required = false) Finalization finalization) {
         Long revision = finalization == null ? null : finalization.revision();
-        return access.within(jwt, tenant, examiner -> assessments.finish(tenant, examiner, station, student, revision));
+        String notes = finalization == null ? null : finalization.notes();
+        return access.within(jwt, tenant, examiner -> assessments.finish(tenant, examiner, station, student, revision, notes));
     }
 
     private AssessmentService.Student identify(long tenant, long examiner, long station, Identification identification) {
