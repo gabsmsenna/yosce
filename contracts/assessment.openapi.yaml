@@ -330,6 +330,7 @@ paths:
   /institutions:
     get:
       summary: Listar instituições com vínculo ativo
+      description: Cada conta pode avaliar em apenas uma instituição. Os vínculos de coordenação são independentes.
       security:
       - bearer: []
       responses:

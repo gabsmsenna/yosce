@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { assessmentPath, demoRequest, institutionRequest } from './api'
 import type { ApiRequest, Assessment, DashboardStation, DashboardStudent, Station, Student } from './api'
-import { HttpError, activeAccount, endedEvent, lastAccount, login, logout, refresh, signedRequest, unavailable } from './session'
+import { HttpError, activeAccount, currentAccountEmail, endedEvent, lastAccount, login, logout, refresh, signedRequest, unavailable } from './session'
 import {
   clearLease, displayDraft, enqueue, finalizeDraft, forgetDraft, LocalDraftChanged, offlineEnabled,
   pendingDraft, prepareDraft, prepareShell, restoreDraft, syncDraft,
@@ -55,6 +55,15 @@ type FinalizedAssessment = {
 }
 const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 
+function subscribeToConnection(onChange: () => void) {
+  window.addEventListener('online', onChange)
+  window.addEventListener('offline', onChange)
+  return () => {
+    window.removeEventListener('online', onChange)
+    window.removeEventListener('offline', onChange)
+  }
+}
+
 function Header({
   institution,
   onSwitch,
@@ -65,6 +74,7 @@ function Header({
   onRole,
   navigation,
   sectionNavigation,
+  accountEmail,
 }: {
   institution?: string
   onSwitch?: () => void
@@ -75,21 +85,39 @@ function Header({
   onRole?: () => void
   navigation?: ExaminerNavigation
   sectionNavigation?: ReactNode
+  accountEmail?: string | null
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
+  const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine)
   const hasManagementMenu = sectionNavigation != null
   const hasDashboardMenu = hasManagementMenu || Boolean(navigation?.onNavigate)
+  const connected = navigation?.connected ?? online
+  const showAccount = Boolean(onLogout && (hasManagementMenu || navigation))
   const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0" alt="yosce" />
   const institutionLabel = institution ?? (home ? 'Demonstração · Dados fictícios' : '')
   const actionClass = cn(
     'border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20',
     hasDashboardMenu && 'max-sm:gap-1.5 max-sm:px-2.5 max-sm:text-xs',
   )
-  const connectionStatus = navigation && (
-    <span role="status" className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', navigation.connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
-      {navigation.connected ? <Wifi aria-hidden className="size-3.5" /> : <WifiOff aria-hidden className="size-3.5" />}
-      {navigation.connected ? 'Online' : 'Sem conexão'}
+  const connectionStatus = (hasManagementMenu || navigation) && (
+    <span role="status" className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
+      {connected
+        ? <span aria-hidden className="size-2 rounded-full bg-emerald-400" />
+        : <WifiOff aria-hidden className="size-3.5" />}
+      {connected ? 'Online' : 'Sem conexão'}
     </span>
+  )
+  const initials = accountEmail?.split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toLocaleUpperCase('pt-BR')
+  const accountIdentity = showAccount && (
+    <div className="flex min-w-0 items-center gap-2.5 text-white">
+      <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-xs font-semibold">
+        {initials || (hasManagementMenu ? 'C' : 'A')}
+      </span>
+      <span className="grid min-w-0 leading-tight">
+        <span className="text-xs font-semibold">{hasManagementMenu ? 'Acesso do coordenador' : 'Acesso do avaliador'}</span>
+        {accountEmail && <span className="max-w-48 truncate text-xs text-white/75" title={accountEmail}>{accountEmail}</span>}
+      </span>
+    </div>
   )
 
   return (
@@ -101,7 +129,7 @@ function Header({
         {hasDashboardMenu ? (
           <div className="max-sm:min-w-0 max-sm:flex-1 max-sm:space-y-1 max-sm:[&_img]:w-21">
             {home ? <a href="/" className="block w-fit rounded-sm">{brand}</a> : brand}
-            {hasManagementMenu && institution && (
+            {(hasManagementMenu || showAccount) && institution && (
               <p className="text-xs leading-tight text-white/85 wrap-anywhere sm:hidden">{institution}</p>
             )}
           </div>
@@ -126,11 +154,15 @@ function Header({
         <div className={cn(
           'flex flex-wrap items-center gap-2',
           hasDashboardMenu && 'max-sm:shrink-0 max-sm:gap-1.5',
+          hasDashboardMenu && 'xl:ml-auto',
         )}>
           <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
             {institutionLabel}
           </span>
-          {hasDashboardMenu && connectionStatus ? <div className="hidden sm:flex">{connectionStatus}</div> : connectionStatus}
+          {connectionStatus && <div className="hidden sm:flex">{connectionStatus}</div>}
+          {accountIdentity && (
+            <div className="hidden min-w-0 max-w-56 items-center border-l border-white/15 pl-3 sm:flex">{accountIdentity}</div>
+          )}
           {onRole && (
             <Button variant="outline" onClick={onRole} disabled={busy} className={actionClass}>
               <SlidersHorizontal /> {roleAction}
@@ -147,10 +179,10 @@ function Header({
             </Button>
           )}
         </div>
-        {!hasManagementMenu && (institutionLabel || (hasDashboardMenu && connectionStatus)) && (
-          <div className="flex w-full items-center justify-between gap-2 sm:hidden">
-            <p className="text-xs text-white/85 wrap-anywhere">{institutionLabel}</p>
-            {hasDashboardMenu && connectionStatus}
+        {(accountIdentity || connectionStatus || (!hasManagementMenu && institutionLabel)) && (
+          <div className="flex w-full min-w-0 items-center justify-between gap-3 sm:hidden">
+            {accountIdentity || <p className="truncate text-xs text-white/85">{institutionLabel}</p>}
+            {connectionStatus}
           </div>
         )}
       </div>
@@ -1131,6 +1163,7 @@ function AuthenticatedApp() {
   const header = (sectionBusy = false, navigation?: ExaminerNavigation, sectionNavigation?: ReactNode) => (
     <Header
       institution={institution?.name}
+      accountEmail={currentAccountEmail()}
       onSwitch={switchInstitution}
       roleAction={coordinate ? 'Avaliar' : 'Preparar prova'}
       onRole={changeRole}

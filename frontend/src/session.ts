@@ -8,6 +8,7 @@ export function unavailable(failure: unknown) {
 
 export function activeAccount() { return access?.accountId }
 export function lastAccount() { return preference(accountMarker) }
+export function currentAccountEmail() { return preference(accountEmailMarker) }
 export function endedEvent(event: StorageEvent) {
   return (event.key === localSignOut && Boolean(event.newValue)) ||
     (event.key === accountMarker && event.newValue !== access?.accountId)
@@ -21,6 +22,7 @@ let access: Access | undefined
 let refreshPending: Promise<void> | undefined
 const localSignOut = 'easy-osce-signed-out'
 const accountMarker = 'easy-osce-account'
+const accountEmailMarker = 'easy-osce-account-email'
 let signedOut = false
 
 function preference(name: string) {
@@ -74,6 +76,7 @@ export function login(email: string, password: string, keepSignedIn: boolean) {
   return coordinated(async () => {
     access = await (await authRequest('login', { email, password, keepSignedIn })).json() as Access
     setPreference(accountMarker, access.accountId)
+    setPreference(accountEmailMarker, email.trim().toLocaleLowerCase('pt-BR'))
     signedOut = false
     setPreference(localSignOut, null)
   })
@@ -103,6 +106,7 @@ export function logout() {
   signedOut = true
   setPreference(localSignOut, '1')
   setPreference(accountMarker, null)
+  setPreference(accountEmailMarker, null)
   access = undefined
   return coordinated(async () => {
     try {

@@ -13,11 +13,15 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 @Configuration
 @Profile("authenticated")
 class LocalFixtureConfiguration {
+    private static final String HORIZON_EVALUATOR = "avaliador.horizonte@example.test";
+    private static final String HORIZON_VISITOR = "visitante@example.test";
+
     @Bean
     ApplicationRunner localAccounts(@Value("${spring.flyway.url}") String url,
                                     @Value("${spring.flyway.user}") String user,
                                     @Value("${spring.flyway.password}") String dbPassword,
                                     @Value("${osce.auth.fixture-password}") String password,
+                                    @Value("${osce.auth.cross-institution-fixtures}") boolean crossInstitutionFixtures,
                                     PasswordEncoder encoder) {
         return args -> {
             if (password.length() < 12 || password.length() > 256) {
@@ -25,13 +29,16 @@ class LocalFixtureConfiguration {
             }
             JdbcClient admin = JdbcClient.create(new DriverManagerDataSource(url, user, dbPassword));
             UUID evaluator = account(admin, "avaliador@example.test", encoder.encode(password));
-            UUID visitor = account(admin, "visitante@example.test", encoder.encode(password));
             membership(admin, evaluator, 1, 1);
-            membership(admin, evaluator, 2, 2);
-            membership(admin, visitor, 2, 3);
             UUID coordinator = account(admin, "coordenador@example.test", encoder.encode(password));
             admin.sql("insert into coordinator_membership (account_id, tenant_id) values (?, 1) on conflict do nothing")
                 .param(coordinator).update();
+            if (crossInstitutionFixtures) {
+                membership(admin, account(admin, HORIZON_EVALUATOR, encoder.encode(password)), 2, 2);
+                membership(admin, account(admin, HORIZON_VISITOR, encoder.encode(password)), 2, 3);
+            }
+            admin.sql("update evaluator_account set active = ? where email in (?, ?) and active <> ?")
+                .params(crossInstitutionFixtures, HORIZON_EVALUATOR, HORIZON_VISITOR, crossInstitutionFixtures).update();
         };
     }
 
