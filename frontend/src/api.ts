@@ -35,3 +35,19 @@ export function institutionRequest(tenant: number, account?: string): ApiRequest
 export function assessmentPath(station: number, student: number) {
   return '/' + station + '/assessments/' + student
 }
+
+export type Cohort = { id: number; name: string }
+
+export type DashboardStudent = {
+  student: Student
+  finalizedAt: string | null
+  ownDraft: boolean
+  ownScore: number | null
+  cohorts: Cohort[]
+}
+
+export type DashboardStation = {
+  station: Station
+  criteriaCount: number
+  students: DashboardStudent[]
+}

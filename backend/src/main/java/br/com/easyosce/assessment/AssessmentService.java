@@ -3,6 +3,7 @@ package br.com.easyosce.assessment;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -43,6 +44,66 @@ public class AssessmentService {
             join station_examiner a on (a.tenant_id, a.station_id) = (s.tenant_id, s.id)
             where s.tenant_id = ? and a.examiner_id = ? order by s.id
             """).params(tenant, examiner).query(Station.class).list();
+    }
+
+    record Cohort(long id, String name) {}
+    record DashboardStudent(Student student, OffsetDateTime finalizedAt, boolean ownDraft,
+                            BigDecimal ownScore, List<Cohort> cohorts) {}
+    record DashboardStation(Station station, int criteriaCount, List<DashboardStudent> students) {}
+    private record CohortMembership(long studentId, Cohort cohort) {}
+
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public List<DashboardStation> dashboard(long tenant, long examiner) {
+        List<Station> assigned = stations(tenant, examiner);
+        Map<Long, List<Cohort>> cohorts = new LinkedHashMap<>();
+        db.sql("""
+            select m.student_id, c.id, c.name
+            from cohort_student m join cohort c on (c.tenant_id, c.id) = (m.tenant_id, m.cohort_id)
+            where m.tenant_id = ? and exists (
+                select 1 from station_student ss
+                join station_examiner se using (tenant_id, station_id)
+                where ss.tenant_id = m.tenant_id and ss.student_id = m.student_id and se.examiner_id = ?
+            )
+            order by c.name, c.id
+            """).params(tenant, examiner).query((row, index) ->
+                new CohortMembership(row.getLong("student_id"), new Cohort(row.getLong("id"), row.getString("name"))))
+            .list().forEach(item -> cohorts.computeIfAbsent(item.studentId(), id -> new ArrayList<>()).add(item.cohort()));
+
+        Map<Long, List<DashboardStudent>> roster = new LinkedHashMap<>();
+        db.sql("""
+            select ss.station_id, st.id, st.registration, st.name, a.finalized_at,
+                   coalesce(a.examiner_id = :examiner and a.finalized_at is null, false) as own_draft,
+                   case when a.examiner_id = :examiner then a.score end as own_score
+            from station_student ss
+            join station_examiner se using (tenant_id, station_id)
+            join student st on (st.tenant_id, st.id) = (ss.tenant_id, ss.student_id)
+            left join assessment a
+                on (a.tenant_id, a.station_id, a.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            where ss.tenant_id = :tenant and se.examiner_id = :examiner
+            order by ss.station_id, st.name, st.registration, st.id
+            """)
+            .param("examiner", examiner).param("tenant", tenant).query((row, index) -> {
+                long id = row.getLong("id");
+                Student student = new Student(id, row.getString("registration"), row.getString("name"));
+                return Map.entry(row.getLong("station_id"), new DashboardStudent(student,
+                    row.getObject("finalized_at", OffsetDateTime.class), row.getBoolean("own_draft"),
+                    row.getBigDecimal("own_score"), cohorts.getOrDefault(id, List.of())));
+            }).list().forEach(item -> roster.computeIfAbsent(item.getKey(), id -> new ArrayList<>()).add(item.getValue()));
+
+        Map<Long, Integer> counts = new LinkedHashMap<>();
+        db.sql("""
+            select c.checklist_id, count(*) as criteria_count from criterion c
+            where c.tenant_id = :tenant and exists (
+                select 1 from station s join station_examiner se
+                on (se.tenant_id, se.station_id) = (s.tenant_id, s.id)
+                where s.tenant_id = c.tenant_id and s.checklist_id = c.checklist_id and se.examiner_id = :examiner
+            )
+            group by c.checklist_id
+            """).param("tenant", tenant).param("examiner", examiner)
+            .query((row, index) -> Map.entry(row.getLong("checklist_id"), row.getInt("criteria_count")))
+            .list().forEach(item -> counts.put(item.getKey(), item.getValue()));
+        return assigned.stream().map(station -> new DashboardStation(station,
+            counts.getOrDefault(station.checklistId(), 0), roster.getOrDefault(station.id(), List.of()))).toList();
     }
 
     Student lookup(long tenant, long examiner, long station, String registration) {

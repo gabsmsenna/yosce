@@ -1,25 +1,29 @@
 @import "tailwindcss";
 
 :root {
-  --background: #fafafa;
-  --foreground: #18181b;
+  --background: #f2f4f2;
+  --foreground: #182632;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #182632;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #2563eb;
+  --popover-foreground: #182632;
+  --primary: #23374d;
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #52525b;
-  --accent: #eff6ff;
-  --accent-foreground: #1d4ed8;
+  --secondary: #ebefef;
+  --secondary-foreground: #182632;
+  --muted: #ebefef;
+  --muted-foreground: #49606e;
+  --accent: #e7eef1;
+  --accent-foreground: #263e50;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
-  --border: #e4e4e7;
-  --input: #d4d4d8;
-  --ring: #2563eb;
+  --border: #d6dfe3;
+  --input: #8297a2;
+  --ring: #23374d;
+  --accent-border: #c4d4db;
+  --brand-accent: #ad583e;
+  --brand-light: #ffccb8;
+  --station-action: #376357;
   --radius: 0.625rem;
 }
 
@@ -43,6 +47,10 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-accent-border: var(--accent-border);
+  --color-brand-accent: var(--brand-accent);
+  --color-brand-light: var(--brand-light);
+  --color-station-action: var(--station-action);
   --color-ring: var(--ring);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -70,8 +78,8 @@
   }
 
   ::selection {
-    background-color: #dbeafe;
-    color: #1e3a8a;
+    background-color: var(--accent);
+    color: var(--accent-foreground);
   }
 
   input,
@@ -95,11 +103,11 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #d4d4d8;
+    background: #8297a2;
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #a1a1aa;
+    background: #677f8b;
   }
 }

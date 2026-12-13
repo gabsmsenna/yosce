@@ -34,20 +34,20 @@ Diferente de formulários genéricos ou ERPs acadêmicos amplos, o produto é de
 - **Idioma:** interface em português do Brasil (`pt-BR`), com formatação numérica local.
 - **Regras invioláveis de domínio:** nenhum critério pode ser marcado automaticamente como zero por ausência de resposta; identidade do estudante e estação devem permanecer visíveis durante toda a avaliação; o estado de salvamento (salvando, rascunho salvo no servidor, falha sem confirmação, finalização confirmada) nunca pode ser ambíguo.
 - **Fora de escopo do MVP:** planejamento de circuitos/rodadas, cronometragem sincronizada, gravação audiovisual, app nativo, avaliação por IA, white-label por instituição.
-- **Decisões ainda abertas:** marca definitiva, regras finais de pontuação/arredondamento/N.A. (sujeitas à homologação institucional H-05) e telas de gestão da coordenação (próximos incrementos).
+- **Decisões ainda abertas:** regras finais de pontuação/arredondamento/N.A. (sujeitas à homologação institucional H-05) e telas de gestão da coordenação (próximos incrementos).
 
 ## Brand Commitments
 
-- **"Easy OSCE"** é o nome de trabalho atual (não é compromisso definitivo de marca).
+- **yosce** é a marca exibida na plataforma. A proposta fornecida orienta o logotipo, o favicon e a paleta.
 - Sem requisito de white-label no MVP; a base de design system deve priorizar consistência institucional própria, escalando da jornada do examinador (tablet-first) para a futura gestão da coordenação (desktop).
-- **Preferência visual registrada (Canon):** padrão SaaS contemporâneo baseado em **Tailwind CSS + shadcn/ui** (minimalismo zinc/branco de alta precisão, tipografia limpa e foco em velocidade operacional), calibrado ao nível de acabamento de **Linear, Vercel e Cal.com** — sem ornamento ou excentricidade artificial.
+- **Preferência visual registrada (Canon):** padrão SaaS contemporâneo baseado em **Tailwind CSS + shadcn/ui** (superfícies claras com azul-marinho e terracota, tipografia limpa e foco em velocidade operacional), calibrado ao nível de acabamento de **Linear, Vercel e Cal.com** — sem ornamento ou excentricidade artificial.
 
 ## Evidence on Hand
 
 - Documentação de produto e arquitetura: `docs/prd.md`, `docs/requisitos.md`, `docs/sad.md` e `docs/backlog-primeira-fatia.md`.
 - Contrato da API: `contracts/assessment.openapi.yaml`.
 - Protótipo funcional da primeira fatia em `frontend/` e `backend/` com dados sintéticos (`DEMO-001`).
-- **Ausências que não devem ser fabricadas:** não há clientes reais, depoimentos, números de uso em produção, logos oficiais definitivos ou fotos reais de faculdades/examinadores.
+- **Ausências que não devem ser fabricadas:** não há clientes reais, depoimentos, números de uso em produção, fotos reais de faculdades/examinadores.
 
 ## Product Principles
 

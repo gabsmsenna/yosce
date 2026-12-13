@@ -24,6 +24,11 @@ class DemoAssessmentController {
         return assessments.stations(DEMO_TENANT, DEMO_EXAMINER);
     }
 
+    @GetMapping("/dashboard")
+    List<AssessmentService.DashboardStation> dashboard() {
+        return assessments.dashboard(DEMO_TENANT, DEMO_EXAMINER);
+    }
+
     @GetMapping("/{station}/eligible-student")
     AssessmentService.Student lookup(@PathVariable long station, @RequestParam String registration) {
         return assessments.lookup(DEMO_TENANT, DEMO_EXAMINER, station, registration);

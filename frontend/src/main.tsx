@@ -16,13 +16,15 @@ import {
   Lock,
   LogOut,
   RefreshCw,
+  Wifi,
+  WifiOff,
   Search,
   SlidersHorizontal,
   UserCheck,
   Users,
 } from 'lucide-react'
 import { assessmentPath, demoRequest, institutionRequest } from './api'
-import type { ApiRequest, Assessment, Station, Student } from './api'
+import type { ApiRequest, Assessment, DashboardStation, Station, Student } from './api'
 import { HttpError, activeAccount, endedEvent, lastAccount, login, logout, refresh, signedRequest, unavailable } from './session'
 import {
   clearLease, displayDraft, enqueue, finalizeDraft, forgetDraft, LocalDraftChanged, offlineEnabled,
@@ -30,6 +32,11 @@ import {
 } from './offlineDraft'
 import type { DraftScope, PreparedDraft } from './offlineDraft'
 import Management from './Management'
+import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashboard'
+import type { ExaminerNavigation, ExaminerSection } from './ExaminerDashboard'
+import { ConfirmDialog } from './ConfirmDialog'
+import darkLogo from './assets/yosce-dark.webp'
+import lightLogo from './assets/yosce-light.webp'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -54,10 +61,6 @@ type FinalizedAssessment = {
 }
 const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 
-function searchable(value: string) {
-  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR')
-}
-
 function Header({
   institution,
   onSwitch,
@@ -66,6 +69,7 @@ function Header({
   home,
   roleAction,
   onRole,
+  navigation,
 }: {
   institution?: string
   onSwitch?: () => void
@@ -74,58 +78,88 @@ function Header({
   home?: boolean
   roleAction?: string
   onRole?: () => void
+  navigation?: ExaminerNavigation
 }) {
-  const brand = (
-    <span className="inline-flex items-center gap-2 text-lg font-semibold tracking-tight text-foreground">
-      <span className="flex size-7 items-center justify-center rounded-md bg-zinc-900 text-xs font-bold text-white">
-        eo
-      </span>
-      <span>
-        easy<span className="text-primary">osce</span>
-      </span>
-    </span>
-  )
+  const [confirmExit, setConfirmExit] = useState(false)
+  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 shrink-0" alt="yosce" />
 
   return (
-    <header className="border-b border-border bg-card">
-      <div className="mx-auto flex min-h-14 w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
-        <div className="flex items-center gap-3">
-          {home ? (
-            <a href="/" className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              {brand}
-            </a>
-          ) : (
-            brand
-          )}
-          <Badge variant="secondary" className="hidden sm:inline-flex">
-            {institution || 'Demonstração · Dados fictícios'}
-          </Badge>
-        </div>
-
+    <header className="bg-primary text-primary-foreground [--ring:#fff]">
+      <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
+        {home ? <a href="/" className="rounded-sm">{brand}</a> : brand}
+        {navigation?.onNavigate && (
+          <nav aria-label="Painel do avaliador" className="order-last grid w-full grid-cols-3 gap-1 sm:flex sm:flex-wrap xl:order-none xl:w-auto xl:flex-1">
+            {examinerSections.map(({ id, label, icon: Icon }) => (
+              <button
+                type="button"
+                key={id}
+                aria-current={navigation.section === id ? 'page' : undefined}
+                onClick={() => navigation.onNavigate?.(id)}
+                disabled={busy}
+                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-transparent px-1.5 text-xs leading-tight font-medium text-white/85 sm:gap-2 sm:px-2.5 sm:text-sm hover:bg-white/10 aria-[current=page]:border-white/20 aria-[current=page]:bg-white/12 aria-[current=page]:text-white disabled:opacity-70"
+              >
+                <Icon aria-hidden className="size-4 shrink-0 max-[360px]:hidden" /> {label}
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="secondary" className="sm:hidden">
-            {institution || 'Demonstração'}
-          </Badge>
+          <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
+            {institution ?? (home ? 'Demonstração · Dados fictícios' : '')}
+          </span>
+          {navigation && (
+            <span role="status" className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', navigation.connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
+              {navigation.connected ? <Wifi aria-hidden className="size-3.5" /> : <WifiOff aria-hidden className="size-3.5" />}
+              {navigation.connected ? 'Online' : 'Sem conexão'}
+            </span>
+          )}
           {onRole && (
-            <Button variant="outline" size="sm" onClick={onRole} disabled={busy}>
-              <SlidersHorizontal />
-              {roleAction}
+            <Button variant="outline" onClick={onRole} disabled={busy} className="border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+              <SlidersHorizontal /> {roleAction}
             </Button>
           )}
           {onSwitch && (
-            <Button variant="outline" size="sm" onClick={onSwitch} disabled={busy}>
-              <Building2 />
-              Trocar instituição
+            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className="max-sm:px-3 border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+              <Building2 /> <span className="hidden sm:inline">Trocar instituição</span>
             </Button>
           )}
           {onLogout && (
-            <Button variant="ghost" size="sm" onClick={onLogout} disabled={busy}>
-              <LogOut />
-              Sair
+            <Button variant="outline" onClick={() => setConfirmExit(true)} disabled={busy} className="border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20">
+              <LogOut /> Sair
             </Button>
           )}
         </div>
+        {(institution || home) && (
+          <p className="w-full text-xs text-white/85 wrap-anywhere sm:hidden">
+            {institution ?? 'Demonstração · Dados fictícios'}
+          </p>
+        )}
       </div>
+      {navigation && !navigation.connected && (
+        <p role="status" className="border-t border-white/15 bg-foreground px-4 py-2.5 text-sm text-white/90">
+          <span className="mx-auto block max-w-6xl sm:px-6">
+            {navigation.offlineDraft
+              ? 'Você está sem conexão. Confira o estado do rascunho antes de sair da tela.'
+              : 'Você está sem conexão. Reconecte para abrir outra avaliação ou atualizar o painel.'}
+          </span>
+        </p>
+      )}
+      {confirmExit && onLogout && (
+        <ConfirmDialog
+          title="Deseja sair da plataforma?"
+          onClose={() => setConfirmExit(false)}
+          actions={<>
+            <Button autoFocus variant="outline" onClick={() => setConfirmExit(false)}>Continuar conectado</Button>
+            <Button onClick={() => { setConfirmExit(false); onLogout() }}>Sair agora</Button>
+          </>}
+        >
+          <p className="text-sm text-muted-foreground">
+            {navigation?.offlineDraft
+              ? 'Confira se suas respostas foram sincronizadas antes de sair. Você precisará entrar novamente.'
+              : 'Você precisará entrar novamente para acessar suas estações.'}
+          </p>
+        </ConfirmDialog>
+      )}
     </header>
   )
 }
@@ -140,13 +174,13 @@ function AssessmentApp({
 }: {
   request: ApiRequest
   tenant?: number
-  header: (busy: boolean) => React.ReactNode
+  header: (busy: boolean, navigation: ExaminerNavigation) => React.ReactNode
   onSessionEnded?: (message: string) => void
   scope?: DraftScope
   offlineStart?: PreparedDraft
 }) {
-  const [stations, setStations] = useState<Station[]>([])
-  const [stationsLoaded, setStationsLoaded] = useState(false)
+  const [dashboard, setDashboard] = useState<DashboardStation[]>()
+  const [section, setSection] = useState<ExaminerSection>('stations')
   const [station, setStation] = useState<Station>()
   const [selection, setSelection] = useState<{ student: Student; code?: string }>()
   const [eligible, setEligible] = useState<Student[]>()
@@ -216,31 +250,28 @@ function AssessmentApp({
 
   useEffect(() => {
     void run('Carregando…', async () => {
-      try {
-        if (offlineStart) return
-        setStations(await request<Station[]>(''))
-        const params = new URLSearchParams(location.search)
-        const stationId = Number(params.get('estacao'))
-        const studentId = Number(params.get('estudante'))
-        if (Number.isSafeInteger(stationId) && stationId > 0 && Number.isSafeInteger(studentId) && studentId > 0) {
-          try {
-            await adoptServer(await request<Assessment>(assessmentPath(stationId, studentId)))
-          } catch (failure) {
-            if (failure instanceof HttpError && [401, 403, 404].includes(failure.status)) {
-              await clearLease().catch(() => {})
-            } else if (scope && unavailable(failure)) {
-              const cached = await restoreDraft(params).catch(() => undefined)
-              if (cached?.lease.account === scope.account) {
-                updatePrepared(cached)
-                return
-              }
+      if (offlineStart) return
+      const params = new URLSearchParams(location.search)
+      const stationId = Number(params.get('estacao'))
+      const studentId = Number(params.get('estudante'))
+      if (Number.isSafeInteger(stationId) && stationId > 0 && Number.isSafeInteger(studentId) && studentId > 0) {
+        try {
+          await adoptServer(await request<Assessment>(assessmentPath(stationId, studentId)))
+          return
+        } catch (failure) {
+          if (failure instanceof HttpError && [401, 403, 404].includes(failure.status)) {
+            await clearLease().catch(() => {})
+          } else if (scope && unavailable(failure)) {
+            const cached = await restoreDraft(params).catch(() => undefined)
+            if (cached?.lease.account === scope.account) {
+              updatePrepared(cached)
+              return
             }
-            throw failure
           }
+          throw failure
         }
-      } finally {
-        setStationsLoaded(true)
       }
+      setDashboard(await request<DashboardStation[]>('/dashboard'))
     })
   }, [])
 
@@ -371,6 +402,16 @@ function AssessmentApp({
     })
   }
 
+  function loadDashboard() {
+    void run('Carregando painel…', async () => setDashboard(await request<DashboardStation[]>('/dashboard')))
+  }
+
+  function review(stationId: number, studentId: number) {
+    void run('Abrindo avaliação…', async () => {
+      showAssessment(await request<Assessment>(assessmentPath(stationId, studentId)))
+    })
+  }
+
   function backToStations() {
     history.replaceState(null, '', tenant ? '?instituicao=' + tenant : '/')
     if (offlineStart) {
@@ -392,6 +433,7 @@ function AssessmentApp({
     setConfirming(false)
     setSaveFailed(false)
     setError('')
+    if (connected) loadDashboard()
   }
 
   function save(position: number, optionId: number) {
@@ -460,10 +502,88 @@ function AssessmentApp({
     student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
   )
 
+  const navigation: ExaminerNavigation = {
+    section,
+    connected,
+    offlineDraft: Boolean(prepared) && !expired,
+    onNavigate: station || assessment ? undefined : next => {
+      setSection(next)
+      setError('')
+    },
+  }
+
+  const consultation = tenant && (
+    <Card aria-labelledby="finalized-search">
+      <CardHeader>
+        <CardTitle id="finalized-search">Consultar avaliações finalizadas</CardTitle>
+        <CardDescription>
+          Informe o código do estudante para visualizar registros já finalizados nesta instituição.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={searchFinalized}>
+          <div className="flex-1 space-y-2">
+            <Label htmlFor="consultation-code">Código do estudante</Label>
+            <Input
+              id="consultation-code"
+              required
+              value={consultationCode}
+              maxLength={64}
+              autoComplete="off"
+              placeholder="Digite o código"
+              disabled={busy}
+              onChange={event => {
+                setConsultationCode(event.target.value)
+                setConsultationResults(undefined)
+              }}
+            />
+          </div>
+          <Button type="submit" disabled={busy || !consultationCode.trim()} className="sm:w-auto">
+            <Search />
+            Consultar
+          </Button>
+        </form>
+
+        {consultationResults?.length === 0 && (
+          <p className="text-sm text-muted-foreground" role="status">
+            Nenhuma avaliação finalizada para esse código nesta instituição.
+          </p>
+        )}
+
+        {consultationResults && consultationResults.length > 0 && (
+          <div className="overflow-hidden rounded-lg border border-border divide-y divide-border">
+            {consultationResults.map(item => (
+              <button
+                key={item.stationId}
+                type="button"
+                disabled={busy}
+                onClick={() => review(item.stationId, item.studentId)}
+                className="flex w-full cursor-pointer items-center justify-between gap-4 bg-card px-4 py-3.5 text-left transition-colors duration-150 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="truncate text-sm font-medium text-foreground">
+                    {item.stationTitle}
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {item.examTitle} · {finalizedDate.format(new Date(item.finalizedAt))}
+                  </div>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary">
+                  Visualizar
+                  <ChevronRight className="size-4" />
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+
   if (expired && !connected && prepared) {
     return (
       <div className="min-h-screen bg-background">
-        {header(busy)}
+        {header(busy, navigation)}
         <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6">
           <Alert variant="warning" role="status">
             <Lock />
@@ -476,7 +596,7 @@ function AssessmentApp({
 
   return (
     <div className="min-h-screen bg-background">
-      {header(busy)}
+      {header(busy, navigation)}
 
       {assessment && (
         <div className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-xs">
@@ -496,7 +616,7 @@ function AssessmentApp({
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-4xl px-4 py-8 pb-16 sm:px-6 sm:py-10">
+      <main className={cn("mx-auto w-full px-4 py-8 pb-16 sm:px-6 sm:py-10", assessment || station ? "max-w-4xl" : "max-w-6xl")}>
         {error && (
           <Alert variant="destructive" role="alert" className="mb-6">
             <AlertCircle />
@@ -504,321 +624,189 @@ function AssessmentApp({
           </Alert>
         )}
 
-        {!assessment && (
+        <div hidden={Boolean(station || assessment)}>
+          <ExaminerDashboard
+            section={section}
+            entries={dashboard}
+            connected={connected}
+            busy={busy}
+            onOpen={loadEligible}
+            onReview={(item, student) => review(item.id, student.id)}
+            onReload={loadDashboard}
+            consultation={consultation}
+          />
+        </div>
+
+        {!assessment && station && (
           <div className="space-y-6">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1">
-                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                  Avaliação prática
-                </h1>
-                <p className="text-sm text-muted-foreground" role="status">
-                  {station
-                    ? station.title
-                    : pending ||
-                      (stations.length
-                        ? 'Selecione a estação que você vai avaliar.'
-                        : 'Nenhuma estação disponível.')}
-                </p>
+                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{station.title}</h1>
+                <p className="text-sm text-muted-foreground">{station.examTitle}</p>
               </div>
-              {station && (
-                <Button variant="outline" disabled={busy} onClick={backToStations}>
-                  <ArrowLeft />
-                  Voltar às estações
-                </Button>
-              )}
+              <Button variant="outline" disabled={busy} onClick={backToStations}>
+                <ArrowLeft /> Voltar às estações
+              </Button>
             </div>
-
-            {!station && (
-              <div className="space-y-6">
-                {!stationsLoaded && busy ? (
-                  <div className="space-y-3" aria-hidden="true">
-                    <Skeleton className="h-20 w-full rounded-xl" />
-                    <Skeleton className="h-20 w-full rounded-xl" />
+            <Card aria-labelledby="identify">
+              <CardHeader>
+                <CardTitle id="identify">Identificar estudante</CardTitle>
+                <CardDescription>
+                  Selecione o estudante elegível na lista abaixo ou busque diretamente pela matrícula.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                {!eligible && busy && (
+                  <div className="space-y-2.5" aria-hidden="true">
+                    <Skeleton className="h-11 w-full" />
+                    <Skeleton className="h-16 w-full" />
+                    <Skeleton className="h-16 w-full" />
                   </div>
-                ) : stations.length > 0 ? (
-                  <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-                    {stations.map(item => {
-                      const open = item.status === 'OPEN'
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          disabled={!open || busy}
-                          onClick={() => loadEligible(item)}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-150',
-                            open
-                              ? 'cursor-pointer hover:bg-zinc-50 active:bg-zinc-100/80'
-                              : 'cursor-not-allowed bg-zinc-50/60 opacity-65',
-                          )}
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="truncate text-base font-medium text-foreground">{item.title}</div>
-                            <div className="truncate text-sm text-muted-foreground">{item.examTitle}</div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2.5">
-                            <Badge variant={open ? 'success' : 'secondary'}>
-                              {open ? 'Aberta' : 'Indisponível'}
-                            </Badge>
-                            {open && <ChevronRight className="size-4 text-muted-foreground" />}
-                          </div>
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <Card>
-                    <CardContent className="flex flex-col items-start gap-3 py-8">
-                      <p className="text-sm text-muted-foreground">
-                        Nenhuma estação aberta está disponível para avaliação no momento.
-                      </p>
-                      {error && !pending && (
-                        <Button variant="outline" onClick={() => location.reload()}>
-                          <RefreshCw />
-                          Recarregar estações
-                        </Button>
-                      )}
-                    </CardContent>
-                  </Card>
                 )}
 
-                {tenant && (
-                  <Card aria-labelledby="finalized-search">
-                    <CardHeader>
-                      <CardTitle id="finalized-search">Consultar avaliações finalizadas</CardTitle>
-                      <CardDescription>
-                        Informe o código do estudante para visualizar registros já finalizados nesta instituição.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={searchFinalized}>
-                        <div className="flex-1 space-y-2">
-                          <Label htmlFor="consultation-code">Código do estudante</Label>
-                          <Input
-                            id="consultation-code"
-                            required
-                            value={consultationCode}
-                            maxLength={64}
-                            autoComplete="off"
-                            placeholder="Digite o código"
-                            disabled={busy}
-                            onChange={event => {
-                              setConsultationCode(event.target.value)
-                              setConsultationResults(undefined)
-                            }}
-                          />
-                        </div>
-                        <Button type="submit" disabled={busy || !consultationCode.trim()} className="sm:w-auto">
-                          <Search />
-                          Consultar
-                        </Button>
-                      </form>
-
-                      {consultationResults?.length === 0 && (
-                        <p className="text-sm text-muted-foreground" role="status">
-                          Nenhuma avaliação finalizada para esse código nesta instituição.
-                        </p>
-                      )}
-
-                      {consultationResults && consultationResults.length > 0 && (
-                        <div className="overflow-hidden rounded-lg border border-border divide-y divide-border">
-                          {consultationResults.map(item => (
-                            <button
-                              key={item.stationId}
-                              type="button"
-                              disabled={busy}
-                              onClick={() =>
-                                void run('Abrindo avaliação…', async () => {
-                                  showAssessment(
-                                    await request<Assessment>(assessmentPath(item.stationId, item.studentId)),
-                                  )
-                                })
-                              }
-                              className="flex w-full cursor-pointer items-center justify-between gap-4 bg-card px-4 py-3.5 text-left transition-colors duration-150 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="truncate text-sm font-medium text-foreground">
-                                  {item.stationTitle}
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  {item.examTitle} · {finalizedDate.format(new Date(item.finalizedAt))}
-                                </div>
-                              </div>
-                              <span className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary">
-                                Visualizar
-                                <ChevronRight className="size-4" />
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-            )}
-
-            {station && (
-              <Card aria-labelledby="identify">
-                <CardHeader>
-                  <CardTitle id="identify">Identificar estudante</CardTitle>
-                  <CardDescription>
-                    Selecione o estudante elegível na lista abaixo ou busque diretamente pela matrícula.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-5">
-                  {!eligible && busy && (
-                    <div className="space-y-2.5" aria-hidden="true">
-                      <Skeleton className="h-11 w-full" />
-                      <Skeleton className="h-16 w-full" />
-                      <Skeleton className="h-16 w-full" />
-                    </div>
-                  )}
-
-                  {eligible && eligible.length > 0 && (
-                    <div className="space-y-3">
-                      <div className="space-y-2">
-                        <Label htmlFor="student-filter">Filtrar por nome ou matrícula</Label>
-                        <div className="relative">
-                          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-400" />
-                          <Input
-                            id="student-filter"
-                            type="search"
-                            value={studentFilter}
-                            autoComplete="off"
-                            placeholder="Buscar estudante na lista…"
-                            disabled={busy}
-                            className="pl-10"
-                            onChange={event => {
-                              setStudentFilter(event.target.value)
-                              setSelection(undefined)
-                              setError('')
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      <ul
-                        className="max-h-80 overflow-y-auto rounded-lg border border-border divide-y divide-border"
-                        aria-label="Estudantes elegíveis"
-                      >
-                        {filteredStudents?.map(item => {
-                          const selected = selection?.student.id === item.id
-                          return (
-                            <li key={item.id}>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                aria-pressed={selected}
-                                onClick={() => {
-                                  setSelection({ student: item })
-                                  setError('')
-                                }}
-                                className={cn(
-                                  'flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
-                                  selected ? 'bg-accent text-accent-foreground' : 'bg-card hover:bg-zinc-50',
-                                )}
-                              >
-                                <div className="min-w-0 space-y-0.5">
-                                  <div className="truncate text-sm font-medium text-foreground">{item.name}</div>
-                                  <div className="text-xs text-muted-foreground">
-                                    Matrícula {item.registration}
-                                  </div>
-                                </div>
-                                <Badge variant={selected ? 'default' : 'outline'}>
-                                  {selected && <Check className="size-3" />}
-                                  {selected ? 'Selecionado' : 'Selecionar'}
-                                </Badge>
-                              </button>
-                            </li>
-                          )
-                        })}
-                      </ul>
-
-                      {filteredStudents?.length === 0 && (
-                        <p className="text-sm text-muted-foreground" role="status">
-                          Nenhum estudante corresponde ao filtro.
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {eligible?.length === 0 && (
-                    <p className="text-sm text-muted-foreground" role="status">
-                      Nenhum estudante elegível nesta estação.
-                    </p>
-                  )}
-
-                  {!eligible && !busy && (
-                    <Button variant="outline" onClick={() => loadEligible(station)}>
-                      <RefreshCw />
-                      Tentar carregar a lista
-                    </Button>
-                  )}
-
-                  {selection && (
-                    <div className="flex flex-col justify-between gap-4 rounded-xl border border-blue-200 bg-accent/70 p-4 sm:flex-row sm:items-center">
-                      <div className="flex items-start gap-3">
-                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                          <UserCheck className="size-5" />
-                        </div>
-                        <div>
-                          <div className="text-sm font-semibold text-foreground">{selection.student.name}</div>
-                          <div className="text-xs text-muted-foreground">
-                            Matrícula {selection.student.registration}
-                          </div>
-                        </div>
-                      </div>
-                      <Button onClick={start} disabled={busy} className="sm:w-auto">
-                        {busy && <Loader2 className="animate-spin" />}
-                        Confirmar estudante
-                      </Button>
-                    </div>
-                  )}
-
-                  <Separator />
-
-                  <details className="group">
-                    <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
-                      <ChevronDown className="size-4 transition-transform duration-150 group-open:rotate-180" />
-                      {tenant ? 'Buscar pelo código do estudante' : 'Buscar pela matrícula'}
-                    </summary>
-                    <form className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={search}>
-                      <div className="flex-1 space-y-2">
-                        <Label htmlFor="manual-registration">
-                          {tenant ? 'Código do estudante' : 'Matrícula'}
-                        </Label>
+                {eligible && eligible.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="student-filter">Filtrar por nome ou matrícula</Label>
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-400" />
                         <Input
-                          id="manual-registration"
-                          required
-                          value={registration}
+                          id="student-filter"
+                          type="search"
+                          value={studentFilter}
                           autoComplete="off"
-                          maxLength={64}
-                          placeholder={tenant ? 'Código institucional' : 'DEMO-001'}
+                          placeholder="Buscar estudante na lista…"
                           disabled={busy}
+                          className="pl-10"
                           onChange={event => {
-                            setRegistration(event.target.value)
+                            setStudentFilter(event.target.value)
                             setSelection(undefined)
                             setError('')
                           }}
                         />
                       </div>
-                      <Button type="submit" variant="secondary" disabled={busy || !registration.trim()}>
-                        <Search />
-                        Buscar
-                      </Button>
-                    </form>
-                  </details>
+                    </div>
 
-                  {pending && (
-                    <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
-                      <Loader2 className="size-3.5 animate-spin" />
-                      {pending}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            )}
+                    <ul
+                      className="max-h-80 overflow-y-auto rounded-lg border border-border divide-y divide-border"
+                      aria-label="Estudantes elegíveis"
+                    >
+                      {filteredStudents?.map(item => {
+                        const selected = selection?.student.id === item.id
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setSelection({ student: item })
+                                setError('')
+                              }}
+                              className={cn(
+                                'flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
+                                selected ? 'bg-accent text-accent-foreground' : 'bg-card hover:bg-zinc-50',
+                              )}
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="truncate text-sm font-medium text-foreground">{item.name}</div>
+                                <div className="text-xs text-muted-foreground">
+                                  Matrícula {item.registration}
+                                </div>
+                              </div>
+                              <Badge variant={selected ? 'default' : 'outline'}>
+                                {selected && <Check className="size-3" />}
+                                {selected ? 'Selecionado' : 'Selecionar'}
+                              </Badge>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+
+                    {filteredStudents?.length === 0 && (
+                      <p className="text-sm text-muted-foreground" role="status">
+                        Nenhum estudante corresponde ao filtro.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {eligible?.length === 0 && (
+                  <p className="text-sm text-muted-foreground" role="status">
+                    Nenhum estudante elegível nesta estação.
+                  </p>
+                )}
+
+                {!eligible && !busy && (
+                  <Button variant="outline" onClick={() => loadEligible(station)}>
+                    <RefreshCw />
+                    Tentar carregar a lista
+                  </Button>
+                )}
+
+                {selection && (
+                  <div className="flex flex-col justify-between gap-4 rounded-xl border border-accent-border bg-accent/70 p-4 sm:flex-row sm:items-center">
+                    <div className="flex items-start gap-3">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                        <UserCheck className="size-5" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold text-foreground">{selection.student.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          Matrícula {selection.student.registration}
+                        </div>
+                      </div>
+                    </div>
+                    <Button onClick={start} disabled={busy} className="sm:w-auto">
+                      {busy && <Loader2 className="animate-spin" />}
+                      Confirmar estudante
+                    </Button>
+                  </div>
+                )}
+
+                <Separator />
+
+                <details className="group">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
+                    <ChevronDown className="size-4 transition-transform duration-150 group-open:rotate-180" />
+                    {tenant ? 'Buscar pelo código do estudante' : 'Buscar pela matrícula'}
+                  </summary>
+                  <form className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={search}>
+                    <div className="flex-1 space-y-2">
+                      <Label htmlFor="manual-registration">
+                        {tenant ? 'Código do estudante' : 'Matrícula'}
+                      </Label>
+                      <Input
+                        id="manual-registration"
+                        required
+                        value={registration}
+                        autoComplete="off"
+                        maxLength={64}
+                        placeholder={tenant ? 'Código institucional' : 'DEMO-001'}
+                        disabled={busy}
+                        onChange={event => {
+                          setRegistration(event.target.value)
+                          setSelection(undefined)
+                          setError('')
+                        }}
+                      />
+                    </div>
+                    <Button type="submit" variant="secondary" disabled={busy || !registration.trim()}>
+                      <Search />
+                      Buscar
+                    </Button>
+                  </form>
+                </details>
+
+                {pending && (
+                  <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    {pending}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
           </div>
         )}
 
@@ -864,7 +852,7 @@ function AssessmentApp({
                 <AlertCircle />
                 <AlertDescription className="space-y-3">
                   <p>{syncError || (remaining > 0
-                    ? `${remaining} alteração(ões) aguardando confirmação do servidor.`
+                    ? `${remaining} ${remaining === 1 ? 'alteração' : 'alterações'} aguardando confirmação do servidor.`
                     : 'Reconecte para enviar a avaliação ao servidor.')}</p>
                   {discarding ? (
                     <div className="flex flex-wrap gap-2">
@@ -1035,7 +1023,7 @@ function AssessmentApp({
                     value={notesDraft}
                     onChange={e => setNotesDraft(e.target.value)}
                     placeholder="Registre observações relevantes sobre o desempenho do estudante..."
-                    className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary/20 disabled:cursor-not-allowed disabled:bg-zinc-50"
+                    className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-zinc-50"
                   />
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-muted-foreground">{notesDraft.length} / 2000</span>
@@ -1066,7 +1054,7 @@ function AssessmentApp({
               <div className="flex justify-end pt-2">
                 <Button variant="outline" onClick={backToStations}>
                   <ArrowLeft />
-                  Voltar às estações
+                  {section === 'reports' ? 'Voltar a notas e relatórios' : 'Voltar às estações'}
                 </Button>
               </div>
             )}
@@ -1253,7 +1241,7 @@ function AuthenticatedApp() {
           setCoordinate(!coordinate)
         }
       : undefined
-  const header = (assessmentBusy = false) => (
+  const header = (assessmentBusy = false, navigation?: ExaminerNavigation) => (
     <Header
       institution={institution?.name}
       onSwitch={switchInstitution}
@@ -1261,6 +1249,7 @@ function AuthenticatedApp() {
       onRole={changeRole}
       onLogout={institutions || institution ? () => void exit() : undefined}
       busy={pending || assessmentBusy}
+      navigation={navigation}
     />
   )
 
@@ -1341,6 +1330,7 @@ function AuthenticatedApp() {
         ) : (
           <Card>
             <CardHeader>
+              <img src={lightLogo} width={340} height={106} alt="yosce" className="mb-2 h-auto w-28" />
               <CardTitle className="text-xl">Acesso do avaliador</CardTitle>
               <CardDescription>
                 Entre com suas credenciais institucionais para avaliar ou preparar provas OSCE.
@@ -1394,5 +1384,5 @@ if (offlineEnabled && navigator.onLine) {
 
 const authenticated = import.meta.env.MODE === 'authenticated'
 createRoot(document.getElementById('root')!).render(
-  authenticated ? <AuthenticatedApp /> : <AssessmentApp request={demoRequest} header={() => <Header home />} />,
+  authenticated ? <AuthenticatedApp /> : <AssessmentApp request={demoRequest} header={(busy, navigation) => <Header home busy={busy} navigation={navigation} />} />,
 )

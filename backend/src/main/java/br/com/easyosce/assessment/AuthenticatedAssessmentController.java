@@ -33,6 +33,11 @@ class AuthenticatedAssessmentController {
         return access.within(jwt, tenant, examiner -> assessments.stations(tenant, examiner));
     }
 
+    @GetMapping(STATIONS + "/dashboard")
+    List<AssessmentService.DashboardStation> dashboard(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant) {
+        return access.withinSnapshot(jwt, tenant, examiner -> assessments.dashboard(tenant, examiner));
+    }
+
     record Identification(String code) {}
 
     @GetMapping(STATIONS + "/{station}/eligible-students")

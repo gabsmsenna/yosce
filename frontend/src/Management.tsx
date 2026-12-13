@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { HttpError, signedRequest } from './session'
 import ExamResults from './ExamResults'
+import type { Cohort } from './api'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -55,7 +56,8 @@ type Overview = {
   exams: Exam[]
   stations: Station[]
 }
-type Tab = 'Estudantes' | 'Checklists' | 'Provas' | 'Política'
+type ManagedCohort = Cohort & { studentIds: number[] }
+type Tab = 'Turmas' | 'Estudantes' | 'Checklists' | 'Provas' | 'Política'
 type ReportPolicy = {
   showCriteria: boolean
   showWeights: boolean
@@ -125,6 +127,7 @@ export default function Management({
   const base = '/institutions/' + tenant + '/management'
   const [tab, setTab] = useState<Tab>('Estudantes')
   const [data, setData] = useState<Overview>()
+  const [cohorts, setCohorts] = useState<ManagedCohort[]>([])
   const [pending, setPending] = useState(true)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -139,7 +142,12 @@ export default function Management({
     setPending(true)
     setError('')
     try {
-      setData(await signedRequest<Overview>(base))
+      const [overview, groups] = await Promise.all([
+        signedRequest<Overview>(base),
+        signedRequest<ManagedCohort[]>(base + '/cohorts'),
+      ])
+      setData(overview)
+      setCohorts(groups)
     } catch (failure) {
       showError(failure)
     } finally {
@@ -213,10 +221,14 @@ export default function Management({
             setMessage('')
           }}
         >
-          <TabsList aria-label="Preparação da prova" className="w-full sm:w-auto">
+          <TabsList aria-label="Preparação da prova" className="h-auto w-full flex-wrap sm:w-auto">
             <TabsTrigger value="Estudantes" disabled={pending} className="flex-1 sm:flex-initial">
               <GraduationCap className="size-4" />
               Estudantes
+            </TabsTrigger>
+            <TabsTrigger value="Turmas" disabled={pending} className="flex-1 sm:flex-initial">
+              <Users className="size-4" />
+              Turmas
             </TabsTrigger>
             <TabsTrigger value="Checklists" disabled={pending} className="flex-1 sm:flex-initial">
               <FileText className="size-4" />
@@ -264,6 +276,20 @@ export default function Management({
                   update={student =>
                     setData(current => current && { ...current, students: [...current.students, student] })
                   }
+                />
+              </TabsContent>
+
+              <TabsContent value="Turmas">
+                <Cohorts
+                  cohorts={cohorts}
+                  students={data.students}
+                  pending={pending}
+                  save={save}
+                  perform={perform}
+                  update={group => setCohorts(current =>
+                    [...current.filter(item => item.id !== group.id), group]
+                      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+                  )}
                 />
               </TabsContent>
 
@@ -335,6 +361,79 @@ type Actions = {
   pending: boolean
   save: Save
   perform: <T>(work: () => Promise<T>, apply: (result: T) => void, success: string) => Promise<void>
+}
+
+function Cohorts({ cohorts, students, pending, save, perform, update }: Actions & {
+  cohorts: ManagedCohort[]
+  students: Student[]
+  update: (cohort: ManagedCohort) => void
+}) {
+  const [editing, setEditing] = useState<ManagedCohort>()
+  const [name, setName] = useState('')
+  const [studentIds, setStudentIds] = useState<number[]>([])
+
+  function select(group?: ManagedCohort) {
+    setEditing(group)
+    setName(group?.name ?? '')
+    setStudentIds(group?.studentIds ?? [])
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    void perform(
+      () => save<ManagedCohort>(editing ? `/cohorts/${editing.id}` : '/cohorts', editing ? 'PUT' : 'POST', {
+        name: name.trim(), studentIds,
+      }),
+      group => { update(group); select() },
+      editing ? 'Turma atualizada.' : 'Turma cadastrada.',
+    )
+  }
+
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[1fr_1.2fr]">
+      <Card>
+        <CardHeader><CardTitle>Turmas cadastradas</CardTitle></CardHeader>
+        <CardContent>
+          {cohorts.length ? (
+            <ul className="divide-y">
+              {cohorts.map(group => (
+                <li key={group.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div className="min-w-0 text-sm">
+                    <p className="font-medium wrap-anywhere">{group.name}</p>
+                    <p className="text-muted-foreground">{group.studentIds.length} {group.studentIds.length === 1 ? 'estudante' : 'estudantes'}</p>
+                  </div>
+                  <Button type="button" variant="outline" disabled={pending} aria-label={`Editar turma ${group.name}`} onClick={() => select(group)}>
+                    <Pencil /> Editar
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-sm text-muted-foreground">Nenhuma turma cadastrada.</p>}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>{editing ? 'Editar turma' : 'Nova turma'}</CardTitle>
+          <CardDescription>Selecione os estudantes que pertencem à turma. A elegibilidade para avaliação é definida na estação.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={submit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="cohort-name">Nome da turma</Label>
+              <Input id="cohort-name" required maxLength={160} disabled={pending} value={name} onChange={event => setName(event.target.value)} />
+            </div>
+            <fieldset disabled={pending}>
+              <Assignments title="Estudantes da turma" items={students} selected={studentIds} setSelected={setStudentIds} />
+            </fieldset>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={pending || !name.trim()}>{editing ? 'Salvar alterações' : 'Cadastrar turma'}</Button>
+              {editing && <Button type="button" variant="outline" disabled={pending} onClick={() => select()}>Cancelar</Button>}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  )
 }
 
 function Students({
@@ -1256,7 +1355,7 @@ function Assignments({
               <label
                 key={item.id}
                 className={cn(
-                  'flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors duration-150',
+                  'flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors duration-150 focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring',
                   checked
                     ? 'border-primary bg-accent text-accent-foreground font-medium'
                     : 'border-border bg-card text-foreground hover:bg-zinc-50',

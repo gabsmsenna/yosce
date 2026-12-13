@@ -22,6 +22,83 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/Station'
+  /stations/dashboard:
+    get:
+      summary: Consultar painel de avaliação da demonstração
+      responses:
+        '200':
+          $ref: '#/components/responses/ExaminerDashboard'
+  /institutions/{tenant}/stations/dashboard:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    get:
+      summary: Consultar estações atribuídas, estudantes e progresso
+      security:
+      - bearer: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ExaminerDashboard'
+        '401':
+          description: Sessão inválida
+        '404':
+          description: Instituição indisponível para avaliação
+  /institutions/{tenant}/management/cohorts:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    get:
+      summary: Listar turmas cadastradas na instituição
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Turmas e matrículas vinculadas por ID de estudante
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ManagedCohort'
+        '404':
+          description: Instituição indisponível para coordenação
+    post:
+      summary: Cadastrar turma
+      security:
+      - bearer: []
+      requestBody:
+        $ref: '#/components/requestBodies/CohortInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/ManagedCohort'
+        '400':
+          description: Nome inválido ou vínculo indisponível nesta instituição
+        '404':
+          description: Instituição indisponível para coordenação
+        '409':
+          description: Nome de turma já cadastrado
+  /institutions/{tenant}/management/cohorts/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Atualizar nome e substituir vínculos da turma
+      security:
+      - bearer: []
+      requestBody:
+        $ref: '#/components/requestBodies/CohortInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/ManagedCohort'
+        '400':
+          description: Nome inválido ou vínculo indisponível nesta instituição
+        '404':
+          description: Instituição ou turma indisponível
+        '409':
+          description: Nome de turma já cadastrado
   /stations/{station}/eligible-student:
     parameters:
     - $ref: '#/components/parameters/Station'
@@ -1343,7 +1420,91 @@ components:
       schema:
         type: integer
         minimum: 1
+  requestBodies:
+    CohortInput:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CohortInput'
+  responses:
+    ExaminerDashboard:
+      description: Visão das estações atribuídas ao avaliador na instituição
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/DashboardStation'
+    ManagedCohort:
+      description: Turma cadastrada com seus vínculos atuais
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ManagedCohort'
   schemas:
+    DashboardStation:
+      type: object
+      required: [station, criteriaCount, students]
+      properties:
+        station:
+          $ref: '#/components/schemas/Station'
+        criteriaCount:
+          type: integer
+          minimum: 0
+        students:
+          type: array
+          items:
+            $ref: '#/components/schemas/DashboardStudent'
+    DashboardStudent:
+      type: object
+      required: [student, finalizedAt, ownDraft, ownScore, cohorts]
+      properties:
+        student:
+          $ref: '#/components/schemas/Student'
+        finalizedAt:
+          type: [string, 'null']
+          format: date-time
+        ownDraft:
+          type: boolean
+          description: Indica rascunho em andamento deste avaliador para o estudante.
+        ownScore:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 10
+          description: Nota final quando a avaliação é de autoria do avaliador atual.
+        cohorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Cohort'
+    Cohort:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+    CohortInput:
+      type: object
+      required: [name, studentIds]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        studentIds:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+    ManagedCohort:
+      allOf:
+      - $ref: '#/components/schemas/Cohort'
+      - $ref: '#/components/schemas/CohortInput'
     Station:
       type: object
       required:

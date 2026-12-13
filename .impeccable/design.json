@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-13T00:08:46.426806+00:00",
+  "title": "Sistema visual da yosce",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Azul-marinho da marca"
+      },
+      "brand-accent": {
+        "role": "tertiary",
+        "displayName": "Terracota"
+      },
+      "station-action": {
+        "role": "secondary",
+        "displayName": "Verde operacional"
+      },
+      "background": {
+        "role": "neutral",
+        "displayName": "Fundo claro"
+      }
+    },
+    "motion": [
+      {
+        "name": "state-transition",
+        "value": "150ms",
+        "purpose": "Transição de cor e progresso nos controles."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      }
+    ],
+    "shadows": [
+      {
+        "name": "dialog",
+        "value": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
+        "purpose": "Elevação de diálogo modal."
+      }
+    ]
+  },
+  "narrative": {
+    "overview": "Marca yosce em azul-marinho e terracota, com superfícies claras e contraste para a rotina de avaliação."
+  },
+  "components": [
+    {
+      "name": "Botão primário",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ação principal do painel.",
+      "html": "<button class=\"ds-button-primary\" type=\"button\">Abrir tela de avaliação</button>",
+      "css": ".ds-button-primary { min-height: 44px; padding: 8px 16px; border: 0; border-radius: 0.625rem; background: #23374d; color: #fff; font: 500 0.875rem Inter, system-ui, sans-serif; cursor: pointer; transition: background-color 150ms; } .ds-button-primary:hover { background: #182632; } .ds-button-primary:focus-visible { outline: 2px solid #23374d; outline-offset: 2px; }"
+    }
+  ]
+}

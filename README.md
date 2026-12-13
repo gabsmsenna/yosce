@@ -90,6 +90,8 @@ Use a mesma [demonstração em HTTPS](#executar-a-segunda-fatia-com-login). Entr
 3. Em **Provas**, crie uma prova e adicione uma estação. Selecione a versão publicada, o estudante novo e o **Examinador de demonstração**.
 4. Abra a prova e entre como **avaliador@example.test**. Selecione a Faculdade demonstração e a estação criada. Selecione o estudante na lista da estação e confirme a identidade para finalizar o checklist. A busca pelo código também está disponível.
 
+Em **Preparar avaliação → Turmas**, a coordenação pode cadastrar turmas, editar seus nomes e vincular estudantes da instituição. O avaliador encontra esses grupos em **Turmas e alunos** e pode buscar as próprias estações pelo nome da turma. Durante a aplicação, a lista de elegíveis continua sendo a configurada na estação. Em **Notas e relatórios**, a média considera as avaliações finalizadas pelo próprio avaliador nas estações atribuídas.
+
 Com os serviços autenticados em execução, rode `python3 scripts/smoke-management.py` para testar a transição da coordenação para a avaliação.
 
 ## Ensaiar a avaliação sem conexão

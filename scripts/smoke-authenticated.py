@@ -128,6 +128,14 @@ def check_assessment():
     assert len(client.request("/institutions")[0]) == 2
     assert [item["id"] for item in visitor.request("/institutions")[0]] == [2]
     visitor.request("/institutions/1/stations", expected=404)
+    visitor.request("/institutions/1/stations/dashboard", expected=404)
+    dashboard, _ = client.request("/institutions/1/stations/dashboard")
+    assigned, _ = client.request("/institutions/1/stations")
+    assert [row["station"] for row in dashboard] == assigned
+    station = next(row for row in dashboard if row["station"]["id"] == 1)
+    eligible, _ = client.request("/institutions/1/stations/1/eligible-students")
+    assert [row["student"] for row in station["students"]] == eligible
+    assert station["criteriaCount"] > 0
     temp_id = 1_000_000_000 + secrets.randbelow(10**12)
     code = f"SMOKE-{temp_id}"
     prefix = "/institutions/1/stations/1"
@@ -208,13 +216,22 @@ def check_shared_finalized():
         commit;
     """)
     try:
+        def student_in_dashboard(client):
+            rows, _ = client.request("/institutions/2/stations/dashboard")
+            return next(row["students"][0] for row in rows if row["station"]["id"] == fixture)
+
         author.request(assessment, "PUT", identification)
+        assert student_in_dashboard(author)["ownDraft"]
+        assert not student_in_dashboard(colleague)["ownDraft"]
         assert colleague.request(search, "POST", identification)[0] == []
         colleague.request(assessment, expected=404)
         colleague.request(assessment, "PUT", identification, expected=404)
         for position in range(1, 4):
             author.request(f"{assessment}/answers/{position}", "PUT", {"optionId": 2})
         final, _ = author.request(assessment + "/finalization", "PUT")
+        assert student_in_dashboard(author)["ownScore"] == final["score"]
+        colleague_summary = student_in_dashboard(colleague)
+        assert colleague_summary["ownScore"] is None and colleague_summary["finalizedAt"]
         assert colleague.request(assessment, "PUT", identification)[0] == final
         sql(f"delete from station_examiner where tenant_id = 2 and station_id = {fixture} and examiner_id = 3;")
         colleague.request(station + "/eligible-students", expected=404)
