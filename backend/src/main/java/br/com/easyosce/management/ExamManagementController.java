@@ -29,6 +29,12 @@ class ExamManagementController {
         return access.coordinate(jwt, tenant, () -> management.createStudent(tenant, input));
     }
 
+    @PutMapping("/students/{id}")
+    ExamManagement.Student updateStudent(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                         @PathVariable long id, @RequestBody ExamManagement.StudentInput input) {
+        return access.coordinate(jwt, tenant, () -> management.updateStudent(tenant, id, input));
+    }
+
     @PostMapping("/checklists")
     ExamManagement.Draft draft(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                @RequestBody ExamManagement.ChecklistInput input) {

@@ -42,6 +42,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Toaster } from '@/components/ui/sonner'
 import { cn } from '@/lib/utils'
 import './style.css'
 
@@ -1196,5 +1197,8 @@ if (offlineEnabled && navigator.onLine) {
 
 const authenticated = import.meta.env.MODE === 'authenticated'
 createRoot(document.getElementById('root')!).render(
-  authenticated ? <AuthenticatedApp /> : <AssessmentApp request={demoRequest} header={(busy, navigation) => <Header home busy={busy} navigation={navigation} />} />,
+  <>
+    {authenticated ? <AuthenticatedApp /> : <AssessmentApp request={demoRequest} header={(busy, navigation) => <Header home busy={busy} navigation={navigation} />} />}
+    <Toaster />
+  </>,
 )

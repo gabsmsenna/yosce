@@ -20,7 +20,7 @@ def main():
     management = "/institutions/1/management"
 
     tag = "RES-" + secrets.token_hex(5)
-    student_ok = student_partial = student_formula = None
+    student_ok = student_partial = student_formula = cohort = None
     draft_a = draft_b = pub_a = pub_b = exam = station_a = station_b = None
     try:
         # 1. Create three students (one with a formula-injection name to verify CSV safety)
@@ -30,6 +30,12 @@ def main():
             {"name": f"Estudante Parcial {tag}", "registration": f"{tag}-2"})
         student_formula, _ = coordinator.request(management + "/students", "POST",
             {"name": f"=HYPERLINK(\"http://evil\",\"{tag}\")", "registration": f"+{tag}-3"})
+        cohort, _ = coordinator.request(management + "/cohorts", "POST", {
+            "name": f"Turma {tag}",
+            "academicTerm": "2026.2",
+            "coursePeriod": 8,
+            "studentIds": [student_ok["id"], student_partial["id"], student_formula["id"]],
+        })
 
         # 2. Publish two checklists (max 10 points each for exact RN-05/06 example: 7.00 and 8.00)
         def publish_checklist(title, max_pts, score_pts):
@@ -53,14 +59,13 @@ def main():
         # 3. Create exam with 2 stations (weights 2 and 1) and open it
         exam, _ = coordinator.request(management + "/exams", "POST", {"title": f"Prova {tag}"})
         exam_path = f"{management}/exams/{exam['id']}"
-        all_students = [student_ok["id"], student_partial["id"], student_formula["id"]]
         station_a, _ = coordinator.request(exam_path + "/stations", "POST", {
             "title": "Estação A", "checklistId": pub_a["publishedVersionId"],
-            "weight": 2, "examinerIds": [1], "studentIds": all_students,
+            "weight": 2, "examinerIds": [1], "cohortIds": [cohort["id"]],
         })
         station_b, _ = coordinator.request(exam_path + "/stations", "POST", {
             "title": "Estação B", "checklistId": pub_b["publishedVersionId"],
-            "weight": 1, "examinerIds": [1], "studentIds": all_students,
+            "weight": 1, "examinerIds": [1], "cohortIds": [cohort["id"]],
         })
 
         # Cannot close or publish while in PREPARATION
@@ -222,6 +227,7 @@ def main():
         assert "UPDATE_SHOULD_FAIL" not in update_blocked and "DELETE_SHOULD_FAIL" not in update_blocked
     finally:
         exam_id = exam["id"] if exam else 0
+        cohort_id = cohort["id"] if cohort else 0
         station_ids = [s["id"] for s in (station_a, station_b) if s]
         station_sql = ",".join(str(i) for i in station_ids) or "0"
         student_ids = [s["id"] for s in (student_ok, student_partial, student_formula) if s]
@@ -239,6 +245,7 @@ def main():
             delete from assessment_answer where tenant_id = 1 and station_id in ({station_sql});
             delete from assessment where tenant_id = 1 and station_id in ({station_sql});
             delete from station_student where tenant_id = 1 and station_id in ({station_sql});
+            delete from station_cohort where tenant_id = 1 and station_id in ({station_sql});
             delete from station_examiner where tenant_id = 1 and station_id in ({station_sql});
             delete from station where tenant_id = 1 and id in ({station_sql});
             delete from exam where tenant_id = 1 and id = {exam_id};
@@ -246,6 +253,8 @@ def main():
             delete from criterion_option where tenant_id = 1 and checklist_id in ({version_sql});
             delete from criterion where tenant_id = 1 and checklist_id in ({version_sql});
             delete from checklist_version where tenant_id = 1 and id in ({version_sql});
+            delete from cohort_student where tenant_id = 1 and cohort_id = {cohort_id};
+            delete from cohort where tenant_id = 1 and id = {cohort_id};
             delete from student where tenant_id = 1 and id in ({student_sql});
             commit;
         """)

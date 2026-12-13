@@ -19,13 +19,19 @@ def main():
     management = "/institutions/1/management"
 
     tag = "RPT-" + secrets.token_hex(5)
-    student_done = student_draft = draft = pub = exam = station = None
+    student_done = student_draft = cohort = draft = pub = exam = station = None
     try:
-        # 1. Create two students and one published checklist
+        # 1. Create two students, a cohort, and one published checklist
         student_done, _ = coordinator.request(management + "/students", "POST",
             {"name": f"Aluna Relatorio {tag}", "registration": f"{tag}-1"})
         student_draft, _ = coordinator.request(management + "/students", "POST",
             {"name": f"Aluno Rascunho {tag}", "registration": f"{tag}-2"})
+        cohort, _ = coordinator.request(management + "/cohorts", "POST", {
+            "name": f"Turma {tag}",
+            "academicTerm": "2026.2",
+            "coursePeriod": 9,
+            "studentIds": [student_done["id"], student_draft["id"]],
+        })
         draft, _ = coordinator.request(management + "/checklists", "POST", {
             "title": f"Checklist {tag}",
             "criteria": [{
@@ -46,7 +52,7 @@ def main():
             "checklistId": pub["publishedVersionId"],
             "weight": 2.5,
             "examinerIds": [1],
-            "studentIds": [student_done["id"], student_draft["id"]],
+            "cohortIds": [cohort["id"]],
         })
         coordinator.request(exam_path + "/opening", "PUT")
 
@@ -151,6 +157,7 @@ def main():
         except Exception:
             pass
         exam_id = exam["id"] if exam else 0
+        cohort_id = cohort["id"] if cohort else 0
         station_id = station["id"] if station else 0
         student_ids = ",".join(str(s["id"]) for s in (student_done, student_draft) if s) or "0"
         draft_id = draft["id"] if draft else 0
@@ -162,13 +169,16 @@ def main():
             delete from assessment_answer where tenant_id = 1 and station_id = {station_id};
             delete from assessment where tenant_id = 1 and station_id = {station_id};
             delete from station_student where tenant_id = 1 and station_id = {station_id};
+            delete from station_cohort where tenant_id = 1 and station_id = {station_id};
             delete from station_examiner where tenant_id = 1 and station_id = {station_id};
             delete from station where tenant_id = 1 and id = {station_id};
             delete from exam where tenant_id = 1 and id = {exam_id};
             delete from checklist_draft where tenant_id = 1 and id = {draft_id};
-            delete from criterion_option where tenant_id = 1 and checklist_id = {version_id};
-            delete from criterion where tenant_id = 1 and checklist_id = {version_id};
+            delete from criterion_option where tenant_id = 1 and checklist_id in ({version_id});
+            delete from criterion where tenant_id = 1 and checklist_id in ({version_id});
             delete from checklist_version where tenant_id = 1 and id = {version_id};
+            delete from cohort_student where tenant_id = 1 and cohort_id = {cohort_id};
+            delete from cohort where tenant_id = 1 and id = {cohort_id};
             delete from student where tenant_id = 1 and id in ({student_ids});
             commit;
         """)

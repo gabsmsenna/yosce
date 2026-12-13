@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   AlertCircle,
+  ArrowLeft,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronRight,
+  ChevronsUpDown,
   ClipboardList,
   FileText,
   GraduationCap,
@@ -13,11 +17,16 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Trash2,
+  UserMinus,
+  UserPlus,
   Users,
+  X,
 } from 'lucide-react'
+import { toast } from 'sonner'
 import { HttpError, signedRequest } from './session'
 import ExamResults from './ExamResults'
 import type { Cohort } from './api'
@@ -25,8 +34,19 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -47,6 +67,7 @@ type Station = {
   weight: number
   examinerCount: number
   studentCount: number
+  cohortIds: number[]
 }
 type Overview = {
   students: Student[]
@@ -56,7 +77,31 @@ type Overview = {
   exams: Exam[]
   stations: Station[]
 }
-type ManagedCohort = Cohort & { studentIds: number[] }
+type ManagedCohort = Cohort & {
+  academicTerm: string
+  coursePeriod: number
+  code: string | null
+  clinicalArea: string | null
+  subgroup: string | null
+  notes: string | null
+  studentIds: number[]
+}
+
+function courseCycle(period: number): 'Ciclo Básico' | 'Ciclo Clínico' | 'Internato' {
+  if (period <= 4) return 'Ciclo Básico'
+  if (period <= 8) return 'Ciclo Clínico'
+  return 'Internato'
+}
+
+const CLINICAL_AREAS = [
+  'Clínica Médica',
+  'Cirurgia Geral',
+  'Pediatria',
+  'Ginecologia e Obstetrícia',
+  'Saúde Coletiva',
+  'Urgência e Emergência',
+  'Semiologia',
+] as const
 type Tab = 'Turmas' | 'Estudantes' | 'Checklists' | 'Provas' | 'Política'
 type ReportPolicy = {
   showCriteria: boolean
@@ -92,7 +137,7 @@ type StudentHistoryView = {
   code: string
   exams: StudentExamHistoryEntry[]
 }
-type Save = <T>(path: string, method: 'POST' | 'PUT', body?: object) => Promise<T>
+type Save = <T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: object) => Promise<T>
 
 const examStatus = {
   PREPARATION: 'Em preparação',
@@ -135,6 +180,7 @@ export default function Management({
   function showError(failure: unknown) {
     const detail = failure instanceof Error ? failure.message : 'Não foi possível concluir a operação.'
     setError(detail)
+    toast.error(detail)
     if (failure instanceof HttpError && failure.status === 401) onSessionEnded(detail)
   }
 
@@ -159,8 +205,45 @@ export default function Management({
     void load()
   }, [tenant])
 
-  async function save<T>(path: string, method: 'POST' | 'PUT', body?: object) {
+  async function save<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: object) {
     return signedRequest<T>(base + path, method, body)
+  }
+
+  function upsertStudent(student: Student) {
+    setData(current => {
+      if (!current) return current
+      const students = [...current.students.filter(item => item.id !== student.id), student].sort(
+        (a, b) => a.name.localeCompare(b.name, 'pt-BR') || a.id - b.id,
+      )
+      return { ...current, students }
+    })
+  }
+
+  function upsertCohort(group: ManagedCohort) {
+    setCohorts(current => {
+      const next = [...current.filter(item => item.id !== group.id), group].sort(
+        (a, b) => a.name.localeCompare(b.name, 'pt-BR') || a.id - b.id,
+      )
+      const membersByCohort = new Map(next.map(item => [item.id, item.studentIds]))
+      setData(overview => {
+        if (!overview) return overview
+        const prepExamIds = new Set(overview.exams.filter(exam => exam.status === 'PREPARATION').map(exam => exam.id))
+        const stations = overview.stations.map(station => {
+          if (!prepExamIds.has(station.examId) || !station.cohortIds.includes(group.id)) return station
+          const uniqueStudents = new Set<number>()
+          for (const cid of station.cohortIds) {
+            for (const sid of membersByCohort.get(cid) ?? []) uniqueStudents.add(sid)
+          }
+          return { ...station, studentCount: uniqueStudents.size }
+        })
+        return { ...overview, stations }
+      })
+      return next
+    })
+  }
+
+  function removeCohort(cohortId: number) {
+    setCohorts(current => current.filter(item => item.id !== cohortId))
   }
 
   async function perform<T>(work: () => Promise<T>, apply: (result: T) => void, success: string) {
@@ -171,6 +254,7 @@ export default function Management({
     try {
       apply(await work())
       setMessage(success)
+      toast.success(success)
     } catch (failure) {
       showError(failure)
     } finally {
@@ -188,7 +272,7 @@ export default function Management({
               Preparar avaliação
             </h1>
             <p className="text-sm text-muted-foreground">
-              Gerencie estudantes elegíveis, versões publicadas de checklists e estações da prova.
+              Gerencie estudantes, turmas, versões publicadas de checklists e estações da prova.
             </p>
           </div>
           <div role="status" className="min-h-6">
@@ -269,13 +353,12 @@ export default function Management({
                 <Students
                   tenant={tenant}
                   data={data.students}
+                  cohorts={cohorts}
                   pending={pending}
                   save={save}
                   perform={perform}
                   onSessionEnded={onSessionEnded}
-                  update={student =>
-                    setData(current => current && { ...current, students: [...current.students, student] })
-                  }
+                  update={upsertStudent}
                 />
               </TabsContent>
 
@@ -286,10 +369,9 @@ export default function Management({
                   pending={pending}
                   save={save}
                   perform={perform}
-                  update={group => setCohorts(current =>
-                    [...current.filter(item => item.id !== group.id), group]
-                      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
-                  )}
+                  update={upsertCohort}
+                  remove={removeCohort}
+                  updateStudent={upsertStudent}
                 />
               </TabsContent>
 
@@ -321,6 +403,7 @@ export default function Management({
                 <Exams
                   tenant={tenant}
                   data={data}
+                  cohorts={cohorts}
                   pending={pending}
                   save={save}
                   perform={perform}
@@ -363,75 +446,832 @@ type Actions = {
   perform: <T>(work: () => Promise<T>, apply: (result: T) => void, success: string) => Promise<void>
 }
 
-function Cohorts({ cohorts, students, pending, save, perform, update }: Actions & {
+type CohortFormState = {
+  name: string
+  academicTerm: string
+  coursePeriod: string
+  code: string
+  clinicalArea: string
+  subgroup: string
+  notes: string
+}
+
+const emptyCohortForm = (): CohortFormState => ({
+  name: '',
+  academicTerm: '2026.2',
+  coursePeriod: '6',
+  code: '',
+  clinicalArea: '',
+  subgroup: '',
+  notes: '',
+})
+
+function normalizeSearch(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
+
+function Cohorts({
+  cohorts,
+  students,
+  pending,
+  save,
+  perform,
+  update,
+  remove,
+  updateStudent,
+}: Actions & {
   cohorts: ManagedCohort[]
   students: Student[]
   update: (cohort: ManagedCohort) => void
+  remove: (cohortId: number) => void
+  updateStudent: (student: Student) => void
 }) {
-  const [editing, setEditing] = useState<ManagedCohort>()
-  const [name, setName] = useState('')
-  const [studentIds, setStudentIds] = useState<number[]>([])
+  const [selectedId, setSelectedId] = useState<number>()
+  const [search, setSearch] = useState('')
+  const [termFilter, setTermFilter] = useState('ALL')
+  const [cycleFilter, setCycleFilter] = useState('ALL')
+  const [occupancyFilter, setOccupancyFilter] = useState('ALL')
 
-  function select(group?: ManagedCohort) {
-    setEditing(group)
-    setName(group?.name ?? '')
-    setStudentIds(group?.studentIds ?? [])
+  const [formOpen, setFormOpen] = useState(false)
+  const [editingCohort, setEditingCohort] = useState<ManagedCohort>()
+  const [form, setForm] = useState<CohortFormState>(emptyCohortForm)
+
+  const [confirmDeleteCohort, setConfirmDeleteCohort] = useState<ManagedCohort>()
+  const [confirmRemoveStudent, setConfirmRemoveStudent] = useState<{ cohort: ManagedCohort; student: Student }>()
+
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [studentsToAdd, setStudentsToAdd] = useState<number[]>([])
+  const [memberSearch, setMemberSearch] = useState('')
+
+  const [editingStudentId, setEditingStudentId] = useState<number>()
+  const [editingStudentName, setEditingStudentName] = useState('')
+  const [editingStudentReg, setEditingStudentReg] = useState('')
+
+  const selected = cohorts.find(item => item.id === selectedId)
+  const studentMap = new Map(students.map(item => [item.id, item]))
+  const selectedStudents = selected
+    ? selected.studentIds
+        .map(id => studentMap.get(id))
+        .filter((item): item is Student => Boolean(item))
+        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR') || a.id - b.id)
+    : []
+  const availableStudents = selected
+    ? students.filter(student => !selected.studentIds.includes(student.id))
+    : []
+
+  const availableTerms = Array.from(new Set(cohorts.map(c => c.academicTerm))).sort((a, b) => b.localeCompare(a))
+  const normalizedQuery = normalizeSearch(search.trim())
+  const filteredCohorts = cohorts.filter(group => {
+    if (termFilter !== 'ALL' && group.academicTerm !== termFilter) return false
+    if (cycleFilter !== 'ALL' && courseCycle(group.coursePeriod) !== cycleFilter) return false
+    if (occupancyFilter === 'WITH_STUDENTS' && group.studentIds.length === 0) return false
+    if (occupancyFilter === 'EMPTY' && group.studentIds.length > 0) return false
+    if (!normalizedQuery) return true
+    const haystack = normalizeSearch(
+      [group.name, group.code ?? '', group.academicTerm, `${group.coursePeriod}º`, group.clinicalArea ?? '', group.subgroup ?? ''].join(' '),
+    )
+    return haystack.includes(normalizedQuery)
+  })
+  const hasActiveFilters =
+    Boolean(search.trim()) || termFilter !== 'ALL' || cycleFilter !== 'ALL' || occupancyFilter !== 'ALL'
+
+  const normalizedMemberQuery = normalizeSearch(memberSearch.trim())
+  const filteredSelectedStudents = selectedStudents.filter(student => {
+    if (!normalizedMemberQuery) return true
+    return (
+      normalizeSearch(student.name).includes(normalizedMemberQuery) ||
+      normalizeSearch(student.registration).includes(normalizedMemberQuery) ||
+      normalizeSearch(student.code).includes(normalizedMemberQuery)
+    )
+  })
+
+  function openCreateDialog() {
+    setEditingCohort(undefined)
+    setForm(emptyCohortForm())
+    setFormOpen(true)
   }
 
-  function submit(event: FormEvent) {
+  function openEditDialog(group: ManagedCohort) {
+    setEditingCohort(group)
+    setForm({
+      name: group.name,
+      academicTerm: group.academicTerm,
+      coursePeriod: String(group.coursePeriod),
+      code: group.code ?? '',
+      clinicalArea: group.clinicalArea ?? '',
+      subgroup: group.subgroup ?? '',
+      notes: group.notes ?? '',
+    })
+    setFormOpen(true)
+  }
+
+  function submitCohortForm(event: FormEvent) {
     event.preventDefault()
+    const payload = {
+      name: form.name.trim(),
+      academicTerm: form.academicTerm.trim(),
+      coursePeriod: Number(form.coursePeriod),
+      code: form.code.trim() || null,
+      clinicalArea: form.clinicalArea.trim() || null,
+      subgroup: form.subgroup.trim() || null,
+      notes: form.notes.trim() || null,
+      studentIds: editingCohort ? editingCohort.studentIds : [],
+    }
+    const path = editingCohort ? `/cohorts/${editingCohort.id}` : '/cohorts'
+    const method = editingCohort ? 'PUT' : 'POST'
     void perform(
-      () => save<ManagedCohort>(editing ? `/cohorts/${editing.id}` : '/cohorts', editing ? 'PUT' : 'POST', {
-        name: name.trim(), studentIds,
-      }),
-      group => { update(group); select() },
-      editing ? 'Turma atualizada.' : 'Turma cadastrada.',
+      () => save<ManagedCohort>(path, method, payload),
+      saved => {
+        update(saved)
+        setSelectedId(saved.id)
+        setStudentsToAdd([])
+        setFormOpen(false)
+        setEditingCohort(undefined)
+      },
+      editingCohort ? `Turma "${payload.name}" atualizada.` : `Turma "${payload.name}" criada com sucesso.`,
     )
   }
 
+  function executeDeleteCohort() {
+    if (!confirmDeleteCohort) return
+    const target = confirmDeleteCohort
+    void perform(
+      () => save<void>(`/cohorts/${target.id}`, 'DELETE'),
+      () => {
+        remove(target.id)
+        if (selectedId === target.id) setSelectedId(undefined)
+        setConfirmDeleteCohort(undefined)
+      },
+      `Turma "${target.name}" excluída.`,
+    )
+  }
+
+  function toggleStudentSelection(studentId: number) {
+    setStudentsToAdd(current =>
+      current.includes(studentId) ? current.filter(id => id !== studentId) : [...current, studentId],
+    )
+  }
+
+  function addSelectedStudents() {
+    if (!selected || studentsToAdd.length === 0) return
+    const count = studentsToAdd.length
+    void perform(
+      () => save<ManagedCohort>(`/cohorts/${selected.id}/students`, 'POST', { studentIds: studentsToAdd }),
+      updated => {
+        update(updated)
+        setStudentsToAdd([])
+        setPickerOpen(false)
+      },
+      count === 1 ? '1 estudante adicionado à turma.' : `${count} estudantes adicionados à turma.`,
+    )
+  }
+
+  function executeRemoveStudent() {
+    if (!confirmRemoveStudent) return
+    const { cohort, student } = confirmRemoveStudent
+    void perform(
+      () => save<ManagedCohort>(`/cohorts/${cohort.id}/students/${student.id}`, 'DELETE'),
+      updated => {
+        update(updated)
+        if (editingStudentId === student.id) setEditingStudentId(undefined)
+        setConfirmRemoveStudent(undefined)
+      },
+      `${student.name} removido(a) da turma ${cohort.name}.`,
+    )
+  }
+
+  function startEditStudent(student: Student) {
+    setEditingStudentId(student.id)
+    setEditingStudentName(student.name)
+    setEditingStudentReg(student.registration)
+  }
+
+  function submitEditStudent(event: FormEvent, studentId: number) {
+    event.preventDefault()
+    void perform(
+      () =>
+        save<Student>(`/students/${studentId}`, 'PUT', {
+          name: editingStudentName,
+          registration: editingStudentReg,
+        }),
+      updated => {
+        updateStudent(updated)
+        setEditingStudentId(undefined)
+      },
+      `Dados de ${editingStudentName.trim()} atualizados.`,
+    )
+  }
+
+  function openCohort(groupId: number) {
+    setSelectedId(groupId)
+    setStudentsToAdd([])
+    setMemberSearch('')
+    setEditingStudentId(undefined)
+  }
+
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[1fr_1.2fr]">
-      <Card>
-        <CardHeader><CardTitle>Turmas cadastradas</CardTitle></CardHeader>
-        <CardContent>
-          {cohorts.length ? (
-            <ul className="divide-y">
-              {cohorts.map(group => (
-                <li key={group.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <div className="min-w-0 text-sm">
-                    <p className="font-medium wrap-anywhere">{group.name}</p>
-                    <p className="text-muted-foreground">{group.studentIds.length} {group.studentIds.length === 1 ? 'estudante' : 'estudantes'}</p>
+    <div className="space-y-6">
+      {selected ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                setSelectedId(undefined)
+                setStudentsToAdd([])
+                setMemberSearch('')
+                setEditingStudentId(undefined)
+              }}
+            >
+              <ArrowLeft className="size-4" />
+              Voltar para turmas
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" disabled={pending} onClick={() => openEditDialog(selected)}>
+                <Pencil className="size-3.5" />
+                Editar turma
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={pending}
+                aria-label={`Excluir turma ${selected.name}`}
+                onClick={() => setConfirmDeleteCohort(selected)}
+              >
+                <Trash2 className="size-3.5 text-destructive" />
+              </Button>
+            </div>
+          </div>
+
+          <Card>
+            <CardHeader className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-xl">{selected.name}</CardTitle>
+                {selected.code && (
+                  <code className="rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+                    {selected.code}
+                  </code>
+                )}
+                <Badge variant="secondary">{selected.academicTerm}</Badge>
+                <Badge variant="outline">
+                  {selected.coursePeriod}º período · {courseCycle(selected.coursePeriod)}
+                </Badge>
+              </div>
+              <CardDescription>
+                {[
+                  `${selectedStudents.length} ${selectedStudents.length === 1 ? 'estudante vinculado' : 'estudantes vinculados'}`,
+                  selected.clinicalArea,
+                  selected.subgroup,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </CardDescription>
+              {selected.notes && (
+                <p className="pt-1 text-xs text-muted-foreground">{selected.notes}</p>
+              )}
+            </CardHeader>
+
+            <CardContent className="space-y-6">
+              <div className="space-y-3">
+                <h3 className="text-sm font-semibold text-foreground">Adicionar estudantes à turma</h3>
+                {availableStudents.length > 0 ? (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          role="combobox"
+                          aria-expanded={pickerOpen}
+                          disabled={pending}
+                          className="h-11 flex-1 justify-between font-normal"
+                        >
+                          <span className="truncate">
+                            {studentsToAdd.length > 0
+                              ? `${studentsToAdd.length} ${studentsToAdd.length === 1 ? 'estudante selecionado' : 'estudantes selecionados'}`
+                              : 'Selecionar estudantes por nome ou matrícula...'}
+                          </span>
+                          <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent align="start">
+                        <Command>
+                          <CommandInput placeholder="Buscar estudante por nome ou matrícula..." />
+                          <CommandList>
+                            <CommandEmpty>Nenhum estudante disponível encontrado.</CommandEmpty>
+                            <CommandGroup>
+                              {availableStudents.map(student => {
+                                const checked = studentsToAdd.includes(student.id)
+                                return (
+                                  <CommandItem
+                                    key={student.id}
+                                    value={`${student.name} ${student.registration} ${student.code}`}
+                                    onSelect={() => toggleStudentSelection(student.id)}
+                                  >
+                                    <span
+                                      className={cn(
+                                        'flex size-4 shrink-0 items-center justify-center rounded border transition-colors',
+                                        checked ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-card',
+                                      )}
+                                      aria-hidden="true"
+                                    >
+                                      {checked && <Check className="size-3 stroke-[3]" />}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate text-sm font-medium">{student.name}</div>
+                                      <div className="font-mono text-xs text-muted-foreground">
+                                        Matrícula {student.registration}
+                                      </div>
+                                    </div>
+                                  </CommandItem>
+                                )
+                              })}
+                            </CommandGroup>
+                          </CommandList>
+                        </Command>
+                      </PopoverContent>
+                    </Popover>
+
+                    <Button
+                      type="button"
+                      disabled={pending || studentsToAdd.length === 0}
+                      onClick={addSelectedStudents}
+                    >
+                      <UserPlus />
+                      Adicionar {studentsToAdd.length > 1 ? `(${studentsToAdd.length})` : 'à turma'}
+                    </Button>
                   </div>
-                  <Button type="button" variant="outline" disabled={pending} aria-label={`Editar turma ${group.name}`} onClick={() => select(group)}>
-                    <Pencil /> Editar
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {students.length
+                      ? 'Todos os estudantes cadastrados na instituição já estão nesta turma.'
+                      : 'Nenhum estudante cadastrado. Cadastre estudantes na aba Estudantes para vinculá-los aqui.'}
+                  </p>
+                )}
+              </div>
+
+              <Separator />
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">Estudantes da turma</h3>
+                    <Badge variant="secondary">{selectedStudents.length}</Badge>
+                  </div>
+                  {selectedStudents.length > 3 && (
+                    <div className="relative w-full sm:w-64">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        aria-label="Buscar aluno nesta turma"
+                        value={memberSearch}
+                        placeholder="Buscar aluno nesta turma..."
+                        onChange={e => setMemberSearch(e.target.value)}
+                        className="h-9 pl-8 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {filteredSelectedStudents.length > 0 ? (
+                  <ul className="overflow-hidden rounded-lg border border-border divide-y divide-border">
+                    {filteredSelectedStudents.map(student => {
+                      const isEditing = editingStudentId === student.id
+                      return (
+                        <li key={student.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                          {isEditing ? (
+                            <form
+                              onSubmit={event => submitEditStudent(event, student.id)}
+                              className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-[1fr_200px_auto] sm:items-end"
+                            >
+                              <div className="space-y-1">
+                                <Label htmlFor={`cohort-edit-student-name-${student.id}`}>Nome</Label>
+                                <Input
+                                  id={`cohort-edit-student-name-${student.id}`}
+                                  required
+                                  maxLength={120}
+                                  value={editingStudentName}
+                                  onChange={e => setEditingStudentName(e.target.value)}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <Label htmlFor={`cohort-edit-student-reg-${student.id}`}>Matrícula</Label>
+                                <Input
+                                  id={`cohort-edit-student-reg-${student.id}`}
+                                  required
+                                  maxLength={64}
+                                  value={editingStudentReg}
+                                  onChange={e => setEditingStudentReg(e.target.value)}
+                                />
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Button type="submit" size="sm" disabled={pending}>
+                                  <Check className="size-3.5" />
+                                  Salvar
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={pending}
+                                  onClick={() => setEditingStudentId(undefined)}
+                                >
+                                  <X className="size-3.5" />
+                                  Cancelar
+                                </Button>
+                              </div>
+                            </form>
+                          ) : (
+                            <>
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-medium text-foreground">{student.name}</div>
+                                <div className="text-xs text-muted-foreground">Matrícula {student.registration}</div>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <code className="rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-xs text-foreground">
+                                  {student.code}
+                                </code>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={pending}
+                                  onClick={() => startEditStudent(student)}
+                                >
+                                  <Pencil className="size-3.5" />
+                                  Editar
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={pending}
+                                  onClick={() => setConfirmRemoveStudent({ cohort: selected, student })}
+                                >
+                                  <UserMinus className="size-3.5" />
+                                  Remover da turma
+                                </Button>
+                              </div>
+                            </>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {selectedStudents.length === 0
+                      ? 'Nenhum estudante vinculado a esta turma.'
+                      : 'Nenhum estudante encontrado para esta busca.'}
+                  </p>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-semibold text-foreground">Turmas da instituição</h2>
+              <Badge variant="secondary">
+                {hasActiveFilters ? `${filteredCohorts.length} de ${cohorts.length}` : cohorts.length}
+              </Badge>
+            </div>
+            <Button onClick={openCreateDialog} disabled={pending}>
+              <Plus />
+              Nova turma
+            </Button>
+          </div>
+
+          <Card>
+            <CardContent className="p-5 sm:p-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-[1fr_170px_195px_170px]">
+                <div className="relative sm:col-span-3 lg:col-span-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    aria-label="Buscar turmas"
+                    value={search}
+                    placeholder="Buscar por nome, código, área ou subgrupo..."
+                    onChange={e => setSearch(e.target.value)}
+                    className="pl-10"
+                  />
+                </div>
+
+                <Select value={termFilter} onValueChange={setTermFilter}>
+                  <SelectTrigger aria-label="Filtrar por semestre letivo">
+                    <SelectValue placeholder="Semestre" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Todos os semestres</SelectItem>
+                    {availableTerms.map(term => (
+                      <SelectItem key={term} value={term}>
+                        {term}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={cycleFilter} onValueChange={setCycleFilter}>
+                  <SelectTrigger aria-label="Filtrar por ciclo de formação">
+                    <SelectValue placeholder="Ciclo" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Todos os ciclos</SelectItem>
+                    <SelectItem value="Ciclo Básico">Ciclo Básico (1º–4º)</SelectItem>
+                    <SelectItem value="Ciclo Clínico">Ciclo Clínico (5º–8º)</SelectItem>
+                    <SelectItem value="Internato">Internato (9º–12º)</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select value={occupancyFilter} onValueChange={setOccupancyFilter}>
+                  <SelectTrigger aria-label="Filtrar por ocupação">
+                    <SelectValue placeholder="Ocupação" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">Todas as turmas</SelectItem>
+                    <SelectItem value="WITH_STUDENTS">Com estudantes</SelectItem>
+                    <SelectItem value="EMPTY">Sem estudantes</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {hasActiveFilters && (
+                <div className="mt-3 flex justify-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setSearch('')
+                      setTermFilter('ALL')
+                      setCycleFilter('ALL')
+                      setOccupancyFilter('ALL')
+                    }}
+                  >
+                    <X className="size-3.5" />
+                    Limpar filtros
                   </Button>
-                </li>
-              ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {filteredCohorts.length ? (
+            <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
+              {filteredCohorts.map(group => {
+                const cycle = courseCycle(group.coursePeriod)
+                return (
+                  <li
+                    key={group.id}
+                    onClick={() => !pending && openCohort(group.id)}
+                    className="flex cursor-pointer flex-wrap items-center justify-between gap-3 px-5 py-4 transition-colors duration-150 hover:bg-accent/50"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-foreground">{group.name}</span>
+                        {group.code && (
+                          <code className="rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
+                            {group.code}
+                          </code>
+                        )}
+                        <Badge variant="secondary">{group.academicTerm}</Badge>
+                        <Badge variant="outline">
+                          {group.coursePeriod}º período · {cycle}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                        <span>
+                          {group.studentIds.length} {group.studentIds.length === 1 ? 'estudante' : 'estudantes'}
+                        </span>
+                        {group.clinicalArea && <span>· {group.clinicalArea}</span>}
+                        {group.subgroup && <span>· {group.subgroup}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2" onClick={e => e.stopPropagation()}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() => openCohort(group.id)}
+                      >
+                        <Users className="size-3.5" />
+                        Alunos
+                        <ChevronRight className="size-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={pending}
+                        aria-label={`Editar turma ${group.name}`}
+                        onClick={() => openEditDialog(group)}
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={pending}
+                        aria-label={`Excluir turma ${group.name}`}
+                        onClick={() => setConfirmDeleteCohort(group)}
+                      >
+                        <Trash2 className="size-3.5 text-destructive" />
+                      </Button>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
-          ) : <p className="text-sm text-muted-foreground">Nenhuma turma cadastrada.</p>}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>{editing ? 'Editar turma' : 'Nova turma'}</CardTitle>
-          <CardDescription>Selecione os estudantes que pertencem à turma. A elegibilidade para avaliação é definida na estação.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={submit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="cohort-name">Nome da turma</Label>
-              <Input id="cohort-name" required maxLength={160} disabled={pending} value={name} onChange={event => setName(event.target.value)} />
-            </div>
-            <fieldset disabled={pending}>
-              <Assignments title="Estudantes da turma" items={students} selected={studentIds} setSelected={setStudentIds} />
+          ) : (
+            <Card>
+              <CardContent className="flex flex-col items-start gap-3 p-6 text-sm text-muted-foreground">
+                {cohorts.length === 0 ? (
+                  <>
+                    <p>Nenhuma turma cadastrada na instituição.</p>
+                    <Button variant="outline" size="sm" onClick={openCreateDialog}>
+                      <Plus />
+                      Cadastrar primeira turma
+                    </Button>
+                  </>
+                ) : (
+                  <p>Nenhuma turma encontrada para os filtros aplicados.</p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
+
+      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingCohort ? 'Editar turma' : 'Nova turma'}</DialogTitle>
+            <DialogDescription>
+              Informe os dados acadêmicos da turma de Medicina para organização de estações e relatórios OSCE.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={submitCohortForm} className="space-y-4">
+            <fieldset disabled={pending} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="cohort-dialog-name">Nome da turma *</Label>
+                <Input
+                  id="cohort-dialog-name"
+                  required
+                  maxLength={160}
+                  value={form.name}
+                  placeholder="Ex.: Turma XLII · Subgrupo A"
+                  onChange={e => setForm(current => ({ ...current, name: e.target.value }))}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="cohort-dialog-term">Semestre letivo *</Label>
+                  <Input
+                    id="cohort-dialog-term"
+                    required
+                    maxLength={32}
+                    value={form.academicTerm}
+                    placeholder="Ex.: 2026.2"
+                    onChange={e => setForm(current => ({ ...current, academicTerm: e.target.value }))}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="cohort-dialog-period">Período do curso *</Label>
+                  <Select
+                    value={form.coursePeriod}
+                    onValueChange={value => setForm(current => ({ ...current, coursePeriod: value }))}
+                  >
+                    <SelectTrigger id="cohort-dialog-period">
+                      <SelectValue placeholder="Selecione o período" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: 12 }, (_, idx) => idx + 1).map(period => (
+                        <SelectItem key={period} value={String(period)}>
+                          {period}º período · {courseCycle(period)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="cohort-dialog-code">Código / Sigla</Label>
+                  <Input
+                    id="cohort-dialog-code"
+                    maxLength={32}
+                    value={form.code}
+                    placeholder="Ex.: MED-6P-A"
+                    onChange={e => setForm(current => ({ ...current, code: e.target.value }))}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="cohort-dialog-subgroup">Subgrupo / Lote</Label>
+                  <Input
+                    id="cohort-dialog-subgroup"
+                    maxLength={40}
+                    value={form.subgroup}
+                    placeholder="Ex.: Subgrupo A, G1"
+                    onChange={e => setForm(current => ({ ...current, subgroup: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="cohort-dialog-area">Área / Módulo / Rodízio</Label>
+                <Input
+                  id="cohort-dialog-area"
+                  list="clinical-areas-suggestions"
+                  maxLength={120}
+                  value={form.clinicalArea}
+                  placeholder="Ex.: Clínica Médica, Pediatria, Internato..."
+                  onChange={e => setForm(current => ({ ...current, clinicalArea: e.target.value }))}
+                />
+                <datalist id="clinical-areas-suggestions">
+                  {CLINICAL_AREAS.map(area => (
+                    <option key={area} value={area} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="cohort-dialog-notes">Observações</Label>
+                <textarea
+                  id="cohort-dialog-notes"
+                  rows={3}
+                  maxLength={500}
+                  value={form.notes}
+                  placeholder="Notas internas da coordenação (opcional)"
+                  onChange={e => setForm(current => ({ ...current, notes: e.target.value }))}
+                  className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground transition-colors duration-150 placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary/20 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+                />
+              </div>
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={!form.name.trim() || !form.academicTerm.trim()}>
+                  {editingCohort ? 'Salvar alterações' : 'Criar turma'}
+                </Button>
+              </DialogFooter>
             </fieldset>
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={pending || !name.trim()}>{editing ? 'Salvar alterações' : 'Cadastrar turma'}</Button>
-              {editing && <Button type="button" variant="outline" disabled={pending} onClick={() => select()}>Cancelar</Button>}
-            </div>
           </form>
-        </CardContent>
-      </Card>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(confirmDeleteCohort)} onOpenChange={open => !open && setConfirmDeleteCohort(undefined)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Excluir turma</DialogTitle>
+            <DialogDescription>
+              Tem certeza que deseja excluir a turma{' '}
+              <strong className="text-foreground">{confirmDeleteCohort?.name}</strong>? Os estudantes cadastrados na
+              instituição não serão apagados, apenas o vínculo com esta turma.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={pending} onClick={() => setConfirmDeleteCohort(undefined)}>
+              Cancelar
+            </Button>
+            <Button type="button" variant="destructive" disabled={pending} onClick={executeDeleteCohort}>
+              Excluir turma
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(confirmRemoveStudent)} onOpenChange={open => !open && setConfirmRemoveStudent(undefined)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remover estudante da turma</DialogTitle>
+            <DialogDescription>
+              Remover <strong className="text-foreground">{confirmRemoveStudent?.student.name}</strong> da turma{' '}
+              <strong className="text-foreground">{confirmRemoveStudent?.cohort.name}</strong>? Provas já abertas ou
+              encerradas preservam o histórico existente.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setConfirmRemoveStudent(undefined)}
+            >
+              Cancelar
+            </Button>
+            <Button type="button" variant="destructive" disabled={pending} onClick={executeRemoveStudent}>
+              Remover da turma
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -439,6 +1279,7 @@ function Cohorts({ cohorts, students, pending, save, perform, update }: Actions 
 function Students({
   tenant,
   data,
+  cohorts,
   pending,
   save,
   perform,
@@ -447,12 +1288,16 @@ function Students({
 }: Actions & {
   tenant: number
   data: Student[]
+  cohorts: ManagedCohort[]
   onSessionEnded: (message: string) => void
   update: (value: Student) => void
 }) {
   const [name, setName] = useState('')
   const [registration, setRegistration] = useState('')
   const [created, setCreated] = useState<Student>()
+  const [editingId, setEditingId] = useState<number>()
+  const [editName, setEditName] = useState('')
+  const [editRegistration, setEditRegistration] = useState('')
   const [history, setHistory] = useState<StudentHistoryView>()
   const [loadingHistory, setLoadingHistory] = useState(false)
 
@@ -478,6 +1323,24 @@ function Students({
         setRegistration('')
       },
       'Estudante cadastrado.',
+    )
+  }
+
+  function startEdit(student: Student) {
+    setEditingId(student.id)
+    setEditName(student.name)
+    setEditRegistration(student.registration)
+  }
+
+  function submitEdit(event: FormEvent, studentId: number) {
+    event.preventDefault()
+    void perform(
+      () => save<Student>(`/students/${studentId}`, 'PUT', { name: editName, registration: editRegistration }),
+      updated => {
+        update(updated)
+        setEditingId(undefined)
+      },
+      'Estudante atualizado.',
     )
   }
 
@@ -544,28 +1407,94 @@ function Students({
 
         {data.length ? (
           <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-            {data.map(student => (
-              <li key={student.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-foreground">{student.name}</div>
-                  <div className="text-xs text-muted-foreground">Matrícula {student.registration}</div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <code className="rounded-md border border-border bg-zinc-50 px-2.5 py-1 font-mono text-xs text-foreground">
-                    {student.code}
-                  </code>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={pending || loadingHistory}
-                    onClick={() => void loadHistory(student.id)}
-                  >
-                    <History className="size-3.5" />
-                    Histórico
-                  </Button>
-                </div>
-              </li>
-            ))}
+            {data.map(student => {
+              const isEditing = editingId === student.id
+              const studentCohorts = cohorts.filter(group => group.studentIds.includes(student.id))
+              return (
+                <li key={student.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                  {isEditing ? (
+                    <form
+                      onSubmit={event => submitEdit(event, student.id)}
+                      className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-[1fr_220px_auto] sm:items-end"
+                    >
+                      <div className="space-y-1">
+                        <Label htmlFor={`edit-student-name-${student.id}`}>Nome</Label>
+                        <Input
+                          id={`edit-student-name-${student.id}`}
+                          required
+                          maxLength={120}
+                          value={editName}
+                          onChange={e => setEditName(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor={`edit-student-reg-${student.id}`}>Matrícula</Label>
+                        <Input
+                          id={`edit-student-reg-${student.id}`}
+                          required
+                          maxLength={64}
+                          value={editRegistration}
+                          onChange={e => setEditRegistration(e.target.value)}
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button type="submit" size="sm" disabled={pending}>
+                          <Check className="size-3.5" />
+                          Salvar
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={pending}
+                          onClick={() => setEditingId(undefined)}
+                        >
+                          <X className="size-3.5" />
+                          Cancelar
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <div className="min-w-0 space-y-1">
+                        <div className="truncate text-sm font-medium text-foreground">{student.name}</div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                          <span>Matrícula {student.registration}</span>
+                          {studentCohorts.map(group => (
+                            <Badge key={group.id} variant="outline" className="text-[11px]">
+                              {group.name}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="rounded-md border border-border bg-zinc-50 px-2.5 py-1 font-mono text-xs text-foreground">
+                          {student.code}
+                        </code>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={pending}
+                          onClick={() => startEdit(student)}
+                        >
+                          <Pencil className="size-3.5" />
+                          Editar
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={pending || loadingHistory}
+                          onClick={() => void loadHistory(student.id)}
+                        >
+                          <History className="size-3.5" />
+                          Histórico
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         ) : (
           <Card>
@@ -1040,6 +1969,7 @@ function Checklists({
 function Exams({
   tenant,
   data,
+  cohorts,
   pending,
   save,
   perform,
@@ -1049,6 +1979,7 @@ function Exams({
 }: Actions & {
   tenant: number
   data: Overview
+  cohorts: ManagedCohort[]
   onSessionEnded: (message: string) => void
   updateExam: (exam: Exam) => void
   addStation: (station: Station) => void
@@ -1059,9 +1990,13 @@ function Exams({
   const [version, setVersion] = useState('')
   const [weight, setWeight] = useState('1')
   const [examinerIds, setExaminerIds] = useState<number[]>([])
-  const [studentIds, setStudentIds] = useState<number[]>([])
+  const [cohortIds, setCohortIds] = useState<number[]>([])
   const exam = data.exams.find(item => item.id === examId)
   const stations = data.stations.filter(item => item.examId === examId)
+  const cohortMap = new Map(cohorts.map(group => [group.id, group]))
+  const selectedUniqueStudents = new Set(
+    cohortIds.flatMap(id => cohortMap.get(id)?.studentIds ?? []),
+  ).size
 
   function createExam(event: FormEvent) {
     event.preventDefault()
@@ -1082,7 +2017,7 @@ function Exams({
     setVersion('')
     setWeight('1')
     setExaminerIds([])
-    setStudentIds([])
+    setCohortIds([])
   }
 
   function createStation(event: FormEvent) {
@@ -1094,7 +2029,7 @@ function Exams({
           checklistId: Number(version),
           weight: Number(weight),
           examinerIds,
-          studentIds,
+          cohortIds,
         }),
       created => {
         addStation(created)
@@ -1110,7 +2045,7 @@ function Exams({
         <CardHeader>
           <CardTitle>Criar prova</CardTitle>
           <CardDescription>
-            Novas provas iniciam em preparação para configuração de estações, avaliadores e estudantes.
+            Novas provas iniciam em preparação para configuração de estações, avaliadores e turmas.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1223,6 +2158,15 @@ function Exams({
                         <Users className="size-3" />
                         {item.examinerCount} avaliador(es)
                       </Badge>
+                      {item.cohortIds.length > 0 && (
+                        <Badge variant="outline">
+                          <BookOpen className="size-3" />
+                          {item.cohortIds
+                            .map(id => cohortMap.get(id)?.name)
+                            .filter(Boolean)
+                            .join(', ') || `${item.cohortIds.length} turma(s)`}
+                        </Badge>
+                      )}
                       <Badge variant="outline">{item.studentCount} estudante(s)</Badge>
                       <Badge variant="secondary">Peso {item.weight}</Badge>
                     </div>
@@ -1255,20 +2199,18 @@ function Exams({
 
                         <div className="space-y-2">
                           <Label htmlFor="station-checklist">Checklist publicado</Label>
-                          <select
-                            id="station-checklist"
-                            required
-                            value={version}
-                            onChange={e => setVersion(e.target.value)}
-                            className="flex h-11 w-full rounded-lg border border-input bg-card px-3.5 py-2 text-sm text-foreground transition-colors duration-150 focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary/20 disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-500"
-                          >
-                            <option value="">Selecione uma versão</option>
-                            {data.versions.map(item => (
-                              <option key={item.id} value={item.id}>
-                                {item.title} · versão {item.version}
-                              </option>
-                            ))}
-                          </select>
+                          <Select value={version} onValueChange={setVersion} disabled={pending}>
+                            <SelectTrigger id="station-checklist">
+                              <SelectValue placeholder="Selecione uma versão" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {data.versions.map(item => (
+                                <SelectItem key={item.id} value={String(item.id)}>
+                                  {item.title} · versão {item.version}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
 
                         <div className="space-y-2">
@@ -1289,20 +2231,34 @@ function Exams({
                       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                         <Assignments
                           title="Avaliadores"
-                          items={data.examiners}
+                          items={data.examiners.map(item => ({ id: item.id, name: item.name }))}
                           selected={examinerIds}
                           setSelected={setExaminerIds}
                         />
                         <Assignments
-                          title="Estudantes elegíveis"
-                          items={data.students}
-                          selected={studentIds}
-                          setSelected={setStudentIds}
+                          title="Turmas elegíveis"
+                          items={cohorts.map(group => ({
+                            id: group.id,
+                            name: group.code ? `${group.name} (${group.code})` : group.name,
+                            meta:
+                              group.studentIds.length > 0
+                                ? `${group.academicTerm} · ${group.coursePeriod}º per. · ${group.studentIds.length} ${group.studentIds.length === 1 ? 'est.' : 'est.'}`
+                                : `${group.academicTerm} · Sem estudantes`,
+                            disabled: group.studentIds.length === 0,
+                          }))}
+                          selected={cohortIds}
+                          setSelected={setCohortIds}
+                          emptyMessage="Nenhuma turma cadastrada. Crie uma turma na aba Turmas antes de configurar a estação."
                         />
                       </div>
 
-                      <div className="flex justify-end">
-                        <Button type="submit" disabled={!examinerIds.length || !studentIds.length}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs text-muted-foreground">
+                          {cohortIds.length > 0
+                            ? `${cohortIds.length} turma(s) selecionada(s) · ${selectedUniqueStudents} estudante(s) único(s) elegível(is) nesta estação.`
+                            : 'Selecione uma ou mais turmas com estudantes vinculados.'}
+                        </p>
+                        <Button type="submit" disabled={!version || !examinerIds.length || !cohortIds.length}>
                           <Plus />
                           Adicionar estação
                         </Button>
@@ -1333,11 +2289,13 @@ function Assignments({
   items,
   selected,
   setSelected,
+  emptyMessage = 'Nenhum vínculo disponível para seleção.',
 }: {
   title: string
-  items: { id: number; name: string; registration?: string }[]
+  items: { id: number; name: string; meta?: string; disabled?: boolean }[]
   selected: number[]
   setSelected: (ids: number[]) => void
+  emptyMessage?: string
 }) {
   return (
     <fieldset className="space-y-2.5 rounded-xl border border-border bg-zinc-50/50 p-4">
@@ -1355,16 +2313,19 @@ function Assignments({
               <label
                 key={item.id}
                 className={cn(
-                  'flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors duration-150 focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring',
-                  checked
-                    ? 'border-primary bg-accent text-accent-foreground font-medium'
-                    : 'border-border bg-card text-foreground hover:bg-zinc-50',
+                  'flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors duration-150 focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring',
+                  item.disabled
+                    ? 'cursor-not-allowed border-border bg-zinc-50 text-muted-foreground opacity-70'
+                    : checked
+                      ? 'cursor-pointer border-primary bg-accent text-accent-foreground font-medium'
+                      : 'cursor-pointer border-border bg-card text-foreground hover:bg-zinc-50',
                 )}
               >
                 <span className="flex items-center gap-2.5">
                   <input
                     type="checkbox"
                     checked={checked}
+                    disabled={item.disabled}
                     onChange={event =>
                       setSelected(
                         event.target.checked
@@ -1385,15 +2346,15 @@ function Assignments({
                   </span>
                   <span>{item.name}</span>
                 </span>
-                {item.registration && (
-                  <span className="font-mono text-xs text-muted-foreground">{item.registration}</span>
+                {item.meta && (
+                  <span className="font-mono text-xs text-muted-foreground">{item.meta}</span>
                 )}
               </label>
             )
           })}
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">Nenhum vínculo disponível para seleção.</p>
+        <p className="text-sm text-muted-foreground">{emptyMessage}</p>
       )}
     </fieldset>
   )
