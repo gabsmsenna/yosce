@@ -1,4 +1,5 @@
-insert into institution values (1, 'Faculdade demonstração') on conflict do nothing;
+insert into institution values (1, 'Uniosce') on conflict do nothing;
+update institution set name = 'Uniosce' where id = 1 and name = 'Faculdade demonstração';
 insert into examiner values (1, 1, 'Examinador de demonstração') on conflict do nothing;
 insert into student values (1, 1, 'DEMO-001', 'Marina Costa'), (1, 2, 'DEMO-002', 'Lucas Melo') on conflict do nothing;
 insert into exam values (1, 1, 'Avaliação prática de demonstração', 'OPEN') on conflict do nothing;

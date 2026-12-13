@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify the local authenticated slice over HTTPS using disposable student records."""
+import argparse
 import base64
 import http.cookiejar
 import json
@@ -128,13 +129,35 @@ def check_session():
         client.session("logout", expected=204)
 
 
+def check_single_evaluator_institution():
+    sql("""
+        do $$
+        declare
+            violated_constraint text;
+        begin
+            update evaluator_membership
+            set account_id = (select id from evaluator_account where email = 'avaliador@example.test')
+            where account_id = (
+                select id from evaluator_account where email = 'avaliador.horizonte@example.test'
+            );
+            raise exception 'a conta de avaliação aceitou uma segunda instituição';
+        exception when unique_violation then
+            get stacked diagnostics violated_constraint = constraint_name;
+            if violated_constraint <> 'evaluator_membership_single_institution' then
+                raise;
+            end if;
+        end $$;
+    """)
+
+
 def check_assessment():
     client = Client()
     client.session("login", {"email": "avaliador@example.test", "password": PASSWORD})
     visitor = Client()
     visitor.session("login", {"email": "visitante@example.test", "password": PASSWORD})
-    assert len(client.request("/institutions")[0]) == 2
+    assert [item["id"] for item in client.request("/institutions")[0]] == [1]
     assert [item["id"] for item in visitor.request("/institutions")[0]] == [2]
+    client.request("/institutions/2/stations/dashboard", expected=404)
     visitor.request("/institutions/1/stations", expected=404)
     visitor.request("/institutions/1/stations/dashboard", expected=404)
     dashboard, _ = client.request("/institutions/1/stations/dashboard")
@@ -227,7 +250,7 @@ def check_assessment():
 
 def check_shared_finalized():
     author, colleague = Client(), Client()
-    author.session("login", {"email": "avaliador@example.test", "password": PASSWORD})
+    author.session("login", {"email": "avaliador.horizonte@example.test", "password": PASSWORD})
     colleague.session("login", {"email": "visitante@example.test", "password": PASSWORD})
     fixture = 1_000_000_000 + secrets.randbelow(10**12)
     code = f"SHARED-{fixture}"
@@ -267,7 +290,7 @@ def check_shared_finalized():
         assert colleague.request(assessment)[0] == final
         colleague.request(assessment + "/answers/1", "PUT", {"optionId": 1}, expected=404)
         colleague.request(assessment + "/finalization", "PUT", expected=404)
-        assert author.request("/institutions/1/finalized-assessments/search", "POST", identification)[0] == []
+        author.request("/institutions/1/finalized-assessments/search", "POST", identification, expected=404)
         author.request(assessment.replace("/institutions/2", "/institutions/1"), expected=404)
     finally:
         sql(f"""
@@ -284,9 +307,36 @@ def check_shared_finalized():
         colleague.session("logout", expected=204)
 
 
-if __name__ == "__main__":
+def check_local_defaults():
+    for role in ("avaliador", "coordenador"):
+        client = Client()
+        client.session("login", {"email": f"{role}@example.test", "password": PASSWORD})
+        try:
+            institutions, _ = client.request("/institutions")
+            assert institutions == [{
+                "id": 1, "name": "Uniosce",
+                "canEvaluate": role == "avaliador", "canCoordinate": role == "coordenador",
+            }], institutions
+        finally:
+            client.session("logout", expected=204)
+    for email in ("avaliador.horizonte@example.test", "visitante@example.test"):
+        Client().session("login", {"email": email, "password": PASSWORD}, expected=401)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--local-default", action="store_true", help="Confere os dois acessos padrão da Uniosce.")
+    if parser.parse_args().local_default:
+        check_local_defaults()
+        print("OK: avaliador e coordenador com acesso exclusivo à Uniosce no ambiente padrão.")
+        return
     check_database_isolation()
+    check_single_evaluator_institution()
     check_session()
     check_assessment()
     check_shared_finalized()
     print("OK: sessão, isolamento, rascunho privado, autoria e consulta institucional de avaliações finalizadas.")
+
+
+if __name__ == "__main__":
+    main()
