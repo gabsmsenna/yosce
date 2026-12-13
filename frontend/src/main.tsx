@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AlertCircle,
@@ -63,6 +63,7 @@ function Header({
   roleAction,
   onRole,
   navigation,
+  sectionNavigation,
 }: {
   institution?: string
   onSwitch?: () => void
@@ -72,6 +73,7 @@ function Header({
   roleAction?: string
   onRole?: () => void
   navigation?: ExaminerNavigation
+  sectionNavigation?: ReactNode
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
   const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 shrink-0" alt="yosce" />
@@ -80,8 +82,8 @@ function Header({
     <header className="bg-primary text-primary-foreground [--ring:#fff]">
       <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6">
         {home ? <a href="/" className="rounded-sm">{brand}</a> : brand}
-        {navigation?.onNavigate && (
-          <nav aria-label="Painel do avaliador" className="order-last grid w-full grid-cols-3 gap-1 sm:flex sm:flex-wrap xl:order-none xl:w-auto xl:flex-1">
+        {sectionNavigation ?? (navigation?.onNavigate && (
+          <nav aria-label="Painel do avaliador" className="header-navigation">
             {examinerSections.map(({ id, label, icon: Icon }) => (
               <button
                 type="button"
@@ -89,13 +91,13 @@ function Header({
                 aria-current={navigation.section === id ? 'page' : undefined}
                 onClick={() => navigation.onNavigate?.(id)}
                 disabled={busy}
-                className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-transparent px-1.5 text-xs leading-tight font-medium text-white/85 sm:gap-2 sm:px-2.5 sm:text-sm hover:bg-white/10 aria-[current=page]:border-white/20 aria-[current=page]:bg-white/12 aria-[current=page]:text-white disabled:opacity-70"
+                className="header-navigation-item"
               >
                 <Icon aria-hidden className="size-4 shrink-0 max-[360px]:hidden" /> {label}
               </button>
             ))}
           </nav>
-        )}
+        ))}
         <div className="flex flex-wrap items-center gap-2">
           <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
             {institution ?? (home ? 'Demonstração · Dados fictícios' : '')}
@@ -1098,15 +1100,16 @@ function AuthenticatedApp() {
           setCoordinate(!coordinate)
         }
       : undefined
-  const header = (assessmentBusy = false, navigation?: ExaminerNavigation) => (
+  const header = (sectionBusy = false, navigation?: ExaminerNavigation, sectionNavigation?: ReactNode) => (
     <Header
       institution={institution?.name}
       onSwitch={switchInstitution}
       roleAction={coordinate ? 'Avaliar' : 'Preparar prova'}
       onRole={changeRole}
       onLogout={institutions || institution ? () => void exit() : undefined}
-      busy={pending || assessmentBusy}
+      busy={pending || sectionBusy}
       navigation={navigation}
+      sectionNavigation={sectionNavigation}
     />
   )
 
@@ -1122,7 +1125,12 @@ function AuthenticatedApp() {
           </div>
         )}
         {coordinate ? (
-          <Management key={institution.id} tenant={institution.id} header={header} onSessionEnded={closeSession} />
+          <Management
+            key={institution.id}
+            tenant={institution.id}
+            header={(busy, sections) => header(busy, undefined, sections)}
+            onSessionEnded={closeSession}
+          />
         ) : (
           <AssessmentApp
             key={institution.id}

@@ -57,7 +57,15 @@ type Overview = {
   stations: Station[]
 }
 type ManagedCohort = Cohort & { studentIds: number[] }
-type Tab = 'Turmas' | 'Estudantes' | 'Checklists' | 'Provas' | 'Política'
+const managementSections = [
+  { label: 'Estudantes', icon: GraduationCap },
+  { label: 'Turmas', icon: Users },
+  { label: 'Checklists', icon: FileText },
+  { label: 'Provas', icon: ClipboardList },
+  { label: 'Política', icon: ShieldCheck },
+] as const
+
+type Tab = typeof managementSections[number]['label']
 type ReportPolicy = {
   showCriteria: boolean
   showWeights: boolean
@@ -121,7 +129,7 @@ export default function Management({
   onSessionEnded,
 }: {
   tenant: number
-  header: (busy: boolean) => ReactNode
+  header: (busy: boolean, sections: ReactNode) => ReactNode
   onSessionEnded: (message: string) => void
 }) {
   const base = '/institutions/' + tenant + '/management'
@@ -179,70 +187,56 @@ export default function Management({
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {header(pending)}
-      <main className="mx-auto w-full max-w-5xl px-4 py-8 pb-16 sm:px-6 sm:py-10">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              Preparar avaliação
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Gerencie estudantes elegíveis, versões publicadas de checklists e estações da prova.
-            </p>
-          </div>
-          <div role="status" className="min-h-6">
-            {pending ? (
-              <Badge variant="secondary">
-                <Loader2 className="size-3.5 animate-spin" />
-                Aguarde…
-              </Badge>
-            ) : message ? (
-              <Badge variant="success">
-                <CheckCircle2 className="size-3.5" />
-                {message}
-              </Badge>
-            ) : null}
-          </div>
-        </div>
-
-        {error && (
-          <Alert variant="destructive" role="alert" className="mb-6">
-            <AlertCircle />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        <Tabs
-          value={tab}
-          onValueChange={value => {
-            setTab(value as Tab)
-            setError('')
-            setMessage('')
-          }}
-        >
-          <TabsList aria-label="Preparação da prova" className="h-auto w-full flex-wrap sm:w-auto">
-            <TabsTrigger value="Estudantes" disabled={pending} className="flex-1 sm:flex-initial">
-              <GraduationCap className="size-4" />
-              Estudantes
-            </TabsTrigger>
-            <TabsTrigger value="Turmas" disabled={pending} className="flex-1 sm:flex-initial">
-              <Users className="size-4" />
-              Turmas
-            </TabsTrigger>
-            <TabsTrigger value="Checklists" disabled={pending} className="flex-1 sm:flex-initial">
-              <FileText className="size-4" />
-              Checklists
-            </TabsTrigger>
-            <TabsTrigger value="Provas" disabled={pending} className="flex-1 sm:flex-initial">
-              <ClipboardList className="size-4" />
-              Provas
-            </TabsTrigger>
-            <TabsTrigger value="Política" disabled={pending} className="flex-1 sm:flex-initial">
-              <ShieldCheck className="size-4" />
-              Política
-            </TabsTrigger>
+    <Tabs
+      asChild
+      value={tab}
+      onValueChange={value => {
+        setTab(value as Tab)
+        setError('')
+        setMessage('')
+      }}
+    >
+      <div className="min-h-screen bg-background">
+        {header(pending, (
+          <TabsList aria-label="Preparação da prova" variant="header">
+            {managementSections.map(({ label, icon: Icon }) => (
+              <TabsTrigger key={label} value={label} disabled={pending} variant="header">
+                <Icon aria-hidden className="size-4 shrink-0 max-[360px]:hidden" /> {label}
+              </TabsTrigger>
+            ))}
           </TabsList>
+        ))}
+        <main className="mx-auto w-full max-w-5xl px-4 py-8 pb-16 sm:px-6 sm:py-10">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                Preparar avaliação
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                Gerencie estudantes elegíveis, versões publicadas de checklists e estações da prova.
+              </p>
+            </div>
+            <div role="status" className="min-h-6">
+              {pending ? (
+                <Badge variant="secondary">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Aguarde…
+                </Badge>
+              ) : message ? (
+                <Badge variant="success">
+                  <CheckCircle2 className="size-3.5" />
+                  {message}
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+
+          {error && (
+            <Alert variant="destructive" role="alert" className="mb-6">
+              <AlertCircle />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
 
           {!data && pending && (
             <div className="mt-6 space-y-4" aria-hidden="true">
@@ -351,9 +345,9 @@ export default function Management({
               </TabsContent>
             </>
           )}
-        </Tabs>
-      </main>
-    </div>
+        </main>
+      </div>
+    </Tabs>
   )
 }
 

@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+@utility header-navigation {
+  @apply order-last grid w-full grid-cols-3 gap-1 sm:flex sm:flex-wrap xl:order-none xl:w-auto xl:flex-1;
+}
+
+@utility header-navigation-item {
+  @apply inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-transparent px-1.5 text-xs leading-tight font-medium text-white/85 hover:bg-white/10 disabled:opacity-70 sm:gap-2 sm:px-2.5 sm:text-sm;
+
+  &[aria-current="page"],
+  &[aria-selected="true"] {
+    @apply border-white/20 bg-white/12 text-white;
+  }
+}
+
 :root {
   --background: #f2f4f2;
   --foreground: #182632;
