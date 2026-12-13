@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
+import { coveragePlugin } from './coverage/instrument.mjs'
 
 function assessmentOffline() {
   return {
@@ -28,13 +29,13 @@ export default defineConfig(({ mode, command }) => {
     host: '127.0.0.1',
     strictPort: true,
     https: mode === 'authenticated' && command === 'serve' ? {
-      key: readFileSync(new URL('../.local/localhost.key', import.meta.url)),
-      cert: readFileSync(new URL('../.local/localhost.crt', import.meta.url)),
+      key: readFileSync(process.env.OSCE_TLS_KEY || new URL('../.local/localhost.key', import.meta.url)),
+      cert: readFileSync(process.env.OSCE_TLS_CERT || new URL('../.local/localhost.crt', import.meta.url)),
     } : undefined,
     proxy: { '/api': process.env.VITE_API_TARGET || 'http://127.0.0.1:8080' },
   }
   return {
-    plugins: [tailwindcss(), mode === 'authenticated' && assessmentOffline()],
+    plugins: [process.env.OSCE_COVERAGE_DATA && coveragePlugin(), tailwindcss(), mode === 'authenticated' && assessmentOffline()],
     resolve: {
       alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
     },

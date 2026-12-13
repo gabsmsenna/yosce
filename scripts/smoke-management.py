@@ -69,6 +69,21 @@ def main():
         draft, _ = coordinator.request(management + "/checklists", "POST", {"title": tag, "criteria": []})
         draft_path = f"{management}/checklists/{draft['id']}"
         coordinator.request(draft_path + "/publication", "PUT", expected=422)
+        for criteria in (None, [None], [{"label": "Critério", "options": None}],
+                         [{"label": "Critério", "options": [None]}]):
+            coordinator.request(draft_path, "PUT", {**checklist, "criteria": criteria}, expected=422)
+        unchanged = coordinator.request(management)[0]["drafts"]
+        assert next(row for row in unchanged if row["id"] == draft["id"]) == draft
+
+        for options in ([{"label": "Única opção", "points": 1}],
+                        [{"label": "Primeira", "points": 0}, {"label": "Segunda", "points": 0}]):
+            coordinator.request(draft_path, "PUT", {
+                **checklist, "criteria": [{"label": "Critério", "options": options}],
+            })
+            coordinator.request(draft_path + "/publication", "PUT", expected=422)
+            current = coordinator.request(management)[0]["drafts"]
+            assert next(row for row in current if row["id"] == draft["id"])["publishedVersionId"] is None
+
         coordinator.request(draft_path, "PUT", checklist)
         published, _ = coordinator.request(draft_path + "/publication", "PUT")
         coordinator.request(draft_path, "PUT", checklist, expected=409)
@@ -78,7 +93,13 @@ def main():
         coordinator.request(exam_path + "/opening", "PUT", expected=422)
         config = {"title": tag, "checklistId": published["publishedVersionId"], "weight": 1,
                   "examinerIds": [1], "cohortIds": [cohort["id"]]}
-        coordinator.request(exam_path + "/stations", "POST", {**config, "examinerIds": [2]}, expected=422)
+        for weight in (None, -1, 0, 10000, 1.001):
+            coordinator.request(exam_path + "/stations", "POST", {**config, "weight": weight}, expected=422)
+        for examiner_ids in (None, [], [None], [0], [1] * 501, [2]):
+            coordinator.request(exam_path + "/stations", "POST", {**config, "examinerIds": examiner_ids}, expected=422)
+        overview = coordinator.request(management)[0]
+        assert not any(row["examId"] == exam["id"] for row in overview["stations"])
+        assert next(row for row in overview["exams"] if row["id"] == exam["id"])["status"] == "PREPARATION"
         coordinator.request(exam_path + "/stations", "POST", {**config, "cohortIds": [empty_cohort["id"]]}, expected=422)
         coordinator.request(f"{cohorts_path}/{empty_cohort['id']}", "DELETE", expected=204)
         empty_cohort = None

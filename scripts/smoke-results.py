@@ -20,21 +20,23 @@ def main():
     management = "/institutions/1/management"
 
     tag = "RES-" + secrets.token_hex(5)
-    student_ok = student_partial = student_formula = cohort = None
+    student_ok = student_partial = student_formula = student_absent = cohort = None
     draft_a = draft_b = pub_a = pub_b = exam = station_a = station_b = None
     try:
-        # 1. Create three students (one with a formula-injection name to verify CSV safety)
+        # 1. Create four students (one with a formula-injection name to verify CSV safety)
         student_ok, _ = coordinator.request(management + "/students", "POST",
             {"name": f"Estudante Completo {tag}", "registration": f"{tag}-1"})
         student_partial, _ = coordinator.request(management + "/students", "POST",
             {"name": f"Estudante Parcial {tag}", "registration": f"{tag}-2"})
         student_formula, _ = coordinator.request(management + "/students", "POST",
             {"name": f"=HYPERLINK(\"http://evil\",\"{tag}\")", "registration": f"+{tag}-3"})
+        student_absent, _ = coordinator.request(management + "/students", "POST",
+            {"name": f"Estudante sem comparecimento {tag}", "registration": f"{tag}-4"})
         cohort, _ = coordinator.request(management + "/cohorts", "POST", {
             "name": f"Turma {tag}",
             "academicTerm": "2026.2",
             "coursePeriod": 8,
-            "studentIds": [student_ok["id"], student_partial["id"], student_formula["id"]],
+            "studentIds": [student_ok["id"], student_partial["id"], student_formula["id"], student_absent["id"]],
         })
 
         # 2. Publish two checklists (max 10 points each for exact RN-05/06 example: 7.00 and 8.00)
@@ -77,6 +79,11 @@ def main():
         coordinator.request(exam_path + "/publications", "POST", expected=409)
         coordinator.request(exam_path + "/results.csv", expected=409)
 
+        early_rectification = f"{exam_path}/stations/{station_a['id']}/students/{student_ok['id']}/rectifications"
+        coordinator.request(early_rectification, "POST", {
+            "answers": {"1": 3}, "reason": "A prova ainda está aberta",
+        }, expected=409)
+
         # 4. Evaluator assesses students:
         # - student_ok: Station A = 7.00 (option 2), Station B = 8.00 (option 2) -> weighted (7*2 + 8*1)/3 = 7.33
         # - student_partial: Station A = draft only (option 2, NOT finalized), Station B = pending
@@ -97,10 +104,12 @@ def main():
         # 5. Close exam: drafts must be preserved and reported, new edits blocked
         closed, _ = coordinator.request(exam_path + "/closing", "PUT")
         assert closed["exam"]["status"] == "CLOSED"
-        assert closed["counts"]["expected"] == 6
+        assert closed["counts"]["expected"] == 8
         assert closed["counts"]["finalized"] == 4
         assert closed["counts"]["drafts"] == 1
-        assert closed["counts"]["pending"] == 1
+        assert closed["counts"]["pending"] == 3
+
+        assert coordinator.request(exam_path + "/closing", "PUT")[0] == closed
 
         # Blocked after close
         evaluator.request(
@@ -112,7 +121,27 @@ def main():
             f"{exam_path}/stations/{station_b['id']}/students/{student_partial['id']}/occurrence",
             "PUT", {"kind": "ABSENT", "reason": "Estudante não compareceu à estação B"})
         assert results["counts"]["absent"] == 1
+        assert results["counts"]["pending"] == 2
+
+        occurrence = f"{exam_path}/stations/{station_a['id']}/students/{student_absent['id']}/occurrence"
+        for invalid_kind in (None, "", "PENDING"):
+            coordinator.request(occurrence, "PUT", {"kind": invalid_kind, "reason": "Teste"}, expected=422)
+        unchanged, _ = coordinator.request(exam_path + "/results")
+        assert unchanged == results
+        coordinator.request(occurrence, "PUT", {"kind": "CANCELLED", "reason": "Estação cancelada"})
+        results, _ = coordinator.request(
+            f"{exam_path}/stations/{station_b['id']}/students/{student_absent['id']}/occurrence",
+            "PUT", {"kind": "ABSENT", "reason": "Estudante não compareceu"})
+        assert results["counts"]["absent"] == 2
+        assert results["counts"]["cancelled"] == 1
         assert results["counts"]["pending"] == 0
+
+        draft_rectification = f"{exam_path}/stations/{station_a['id']}/students/{student_partial['id']}/rectifications"
+        coordinator.request(draft_rectification, "POST", {
+            "answers": {"1": 3}, "reason": "Tentativa de alterar um rascunho",
+        }, expected=409)
+        unchanged, _ = coordinator.request(exam_path + "/results")
+        assert unchanged == results
 
         # Cannot record absence on already finalized station
         coordinator.request(
@@ -127,6 +156,11 @@ def main():
         assert by_student[student_partial["id"]]["finalScore"] is None
         assert by_student[student_formula["id"]]["status"] == "COMPLETE"
         assert by_student[student_formula["id"]]["finalScore"] == 3.33
+        assert by_student[student_absent["id"]]["status"] == "ABSENT"
+        assert by_student[student_absent["id"]]["finalScore"] is None
+        collective, _ = coordinator.request(exam_path + "/collective-report")
+        assert collective["absentStudents"] == 1
+        assert [bucket["count"] for bucket in collective["distribution"]] == [0, 1, 0, 1, 0]
 
         # 6. Publish v1
         published_v1, _ = coordinator.request(exam_path + "/publications", "POST")
@@ -134,6 +168,12 @@ def main():
         assert len(published_v1["publications"]) == 1
         assert published_v1["publications"][0]["version"] == 1
         assert published_v1["publications"][0]["revokedAt"] is None
+
+        # Repeating publication must return the current version without a new snapshot.
+        assert coordinator.request(exam_path + "/publications", "POST")[0] == published_v1
+        coordinator.request(exam_path + "/closing", "PUT", expected=409)
+        coordinator.request(occurrence, "PUT", {"kind": "ABSENT", "reason": "Resultado publicado"}, expected=409)
+        assert coordinator.request(exam_path + "/results")[0] == published_v1
 
         # 7. Rectify student_ok Station A after publication (7.00 -> 10.00):
         #    Must preserve previous score, revoke v1, and return exam to CLOSED!
@@ -156,6 +196,8 @@ def main():
         assert after_rect["publications"][0]["revokedAt"] is not None
         by_student_after = {s["studentId"]: s for s in after_rect["students"]}
         assert by_student_after[student_ok["id"]]["finalScore"] == 9.33
+        collective, _ = coordinator.request(exam_path + "/collective-report")
+        assert [bucket["count"] for bucket in collective["distribution"]] == [0, 1, 0, 0, 1]
 
         # 8. Republish v2
         published_v2, _ = coordinator.request(exam_path + "/publications", "POST")
@@ -192,6 +234,8 @@ def main():
         # 10. Audit log contains all expected events and is isolated from non-coordinators/other tenants
         events, _ = coordinator.request(f"{management}/audit-log?examId={exam['id']}")
         event_types = {e["eventType"] for e in events}
+        assert sum(e["eventType"] == "EXAM_CLOSED" for e in events) == 1
+        assert sum(e["eventType"] == "EXAM_PUBLISHED" for e in events) == 2
         for required_event in (
             "EXAM_OPENED", "EXAM_CLOSED", "OCCURRENCE_RECORDED",
             "ASSESSMENT_RECTIFIED", "EXAM_PUBLISHED", "RESULTS_EXPORTED_CSV",
@@ -230,7 +274,7 @@ def main():
         cohort_id = cohort["id"] if cohort else 0
         station_ids = [s["id"] for s in (station_a, station_b) if s]
         station_sql = ",".join(str(i) for i in station_ids) or "0"
-        student_ids = [s["id"] for s in (student_ok, student_partial, student_formula) if s]
+        student_ids = [s["id"] for s in (student_ok, student_partial, student_formula, student_absent) if s]
         student_sql = ",".join(str(i) for i in student_ids) or "0"
         draft_ids = [d["id"] for d in (draft_a, draft_b) if d]
         draft_sql = ",".join(str(i) for i in draft_ids) or "0"

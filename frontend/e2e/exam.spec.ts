@@ -1,0 +1,252 @@
+import { randomUUID } from 'node:crypto'
+import { expect, request, test, type Page } from '@playwright/test'
+import { writeSnapshot } from '../coverage/capture.mjs'
+
+const password = process.env.OSCE_FIXTURE_PASSWORD ?? 'osce-avaliacao-demo'
+const management = '/api/v1/institutions/1/management'
+
+async function prepareExam(origin: string, { open = false, withPeer = false } = {}) {
+  const api = await request.newContext({ baseURL: origin, ignoreHTTPSErrors: true, failOnStatusCode: true })
+  try {
+    const session = await api.post('/api/v1/auth/login', {
+      headers: { Origin: origin, 'X-OSCE-Intent': 'session' },
+      data: { email: 'coordenador@example.test', password },
+    })
+    const { accessToken } = await session.json()
+    async function write(path: string, method: 'POST' | 'PUT', data?: object) {
+      const response = await api.fetch(management + path, { method, data, headers: { Authorization: 'Bearer ' + accessToken } })
+      return response.json()
+    }
+
+    const tag = randomUUID().slice(0, 8)
+    const student = await write('/students', 'POST', { name: 'Estudante E2E ' + tag, registration: 'E2E-' + tag })
+    const peer = withPeer
+      ? await write('/students', 'POST', { name: 'Segundo estudante ' + tag, registration: 'E2E-P-' + tag })
+      : undefined
+    const cohort = await write('/cohorts', 'POST', {
+      name: 'Turma E2E ' + tag, academicTerm: '2026.2', coursePeriod: 6, studentIds: peer ? [student.id, peer.id] : [student.id],
+    })
+    const draft = await write('/checklists', 'POST', {
+      title: 'Checklist E2E ' + tag,
+      criteria: ['Identificação segura', 'Orientação de retorno'].map(label => ({
+        label, options: [{ label: 'Realizou', points: 2 }, { label: 'Não realizou', points: 0 }],
+      })),
+    })
+    const published = await write('/checklists/' + draft.id + '/publication', 'PUT')
+    const exam = await write('/exams', 'POST', { title: 'Prova E2E ' + tag })
+    const station = await write('/exams/' + exam.id + '/stations', 'POST', {
+      title: 'Estação E2E ' + tag, checklistId: published.publishedVersionId, weight: 1,
+      examinerIds: [1], cohortIds: [cohort.id],
+    })
+    if (open) await write('/exams/' + exam.id + '/opening', 'PUT')
+    return {
+      examTitle: String(exam.title), studentName: String(student.name), stationTitle: String(station.title),
+      peerName: peer?.name as string | undefined,
+    }
+  } finally {
+    await api.dispose()
+  }
+}
+
+async function signIn(page: Page, email: string) {
+  await page.goto('/')
+  await page.getByLabel('E-mail institucional').fill(email)
+  await page.getByLabel('Senha', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+}
+
+async function openAssessment(page: Page, stationTitle: string, studentName: string) {
+  await signIn(page, 'avaliador@example.test')
+  await page.getByRole('button', { name: /Faculdade demonstração/i }).click()
+  const station = page.getByRole('article').filter({ has: page.getByRole('heading', { name: stationTitle }) })
+  await station.getByRole('button', { name: /Iniciar estação|Continuar avaliação/ }).click()
+  await page.getByRole('dialog', { name: stationTitle }).getByRole('button', { name: 'Abrir tela de avaliação' }).click()
+  await page.getByRole('button', { name: new RegExp(studentName) }).click()
+  await page.getByRole('button', { name: 'Confirmar estudante' }).click()
+}
+
+async function captureCoverage(page: Page) {
+  if (!process.env.OSCE_COVERAGE_DATA) return
+  const coverage = await page.evaluate(() => (globalThis as typeof globalThis & { __coverage__?: object }).__coverage__)
+  writeSnapshot('chromium', coverage)
+}
+
+test('abre a prova, retoma a avaliação offline e publica a nota confirmada', async ({ page, context, browser, baseURL }) => {
+  const { examTitle, studentName, stationTitle } = await prepareExam(baseURL!)
+  const coordination = await browser.newContext({ baseURL })
+  try {
+    const coordinator = await coordination.newPage()
+    await signIn(coordinator, 'coordenador@example.test')
+    await coordinator.getByRole('tab', { name: 'Provas' }).click()
+    await coordinator.getByRole('listitem').filter({ hasText: examTitle }).getByRole('button', { name: 'Ver prova' }).click()
+    await coordinator.getByRole('button', { name: 'Abrir prova' }).click()
+    await expect(coordinator.getByRole('button', { name: 'Encerrar prova' })).toBeVisible()
+
+    await openAssessment(page, stationTitle, studentName)
+    const identification = page.getByRole('group', { name: '1. Identificação segura' })
+    const guidance = page.getByRole('group', { name: '2. Orientação de retorno' })
+    const firstAnswer = identification.getByRole('radio', { name: /^Realizou/ })
+    const secondAnswer = guidance.getByRole('radio', { name: /^Não realizou/ })
+    const finish = page.getByRole('button', { name: 'Finalizar avaliação' })
+    await expect(finish).toBeDisabled()
+    await identification.getByText('Realizou', { exact: true }).click()
+    await expect(page.getByText('1 de 2 critérios respondidos')).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo no servidor' })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+
+    await context.setOffline(true)
+    await expect(page.getByText('Reconecte para finalizar.')).toBeVisible()
+    await guidance.getByText('Não realizou', { exact: true }).click()
+    await expect(page.getByText('Rascunho salvo neste dispositivo')).toBeVisible()
+    await captureCoverage(page)
+    await page.reload()
+    await expect(firstAnswer).toBeChecked()
+    await expect(secondAnswer).toBeChecked()
+    await expect(page.getByText('Rascunho salvo neste dispositivo')).toBeVisible()
+    await expect(finish).toBeDisabled()
+
+    await context.setOffline(false)
+    await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo no servidor' })).toBeVisible()
+    await expect(finish).toBeEnabled()
+    await page.getByRole('textbox', { name: 'Observação adicional' }).fill('Orientação de retorno pendente.')
+    await finish.click()
+    const review = page.getByRole('dialog', { name: 'Resumo da avaliação' })
+    await expect(review.getByText('5,0 / 10', { exact: true })).toBeVisible()
+    await expect(review.getByText('Orientação de retorno pendente.')).toBeVisible()
+    await review.getByRole('button', { name: 'Confirmar finalização' }).click()
+    await expect(page.getByText('Finalização confirmada pelo servidor')).toBeVisible()
+    await captureCoverage(page)
+    await page.reload()
+    await expect(page.getByText('Nota final', { exact: true })).toBeVisible()
+    await expect(secondAnswer).toBeChecked()
+    await expect(secondAnswer).toBeDisabled()
+    await expect(page.getByText('Orientação de retorno pendente.')).toBeVisible()
+
+    await coordinator.getByRole('button', { name: 'Atualizar', exact: true }).click()
+    await expect(coordinator.getByText('Finalizadas: 1', { exact: true })).toBeVisible()
+    await coordinator.getByRole('button', { name: 'Encerrar prova' }).click()
+    await coordinator.getByRole('button', { name: 'Confirmar encerramento' }).click()
+    await coordinator.getByRole('button', { name: 'Publicar resultados' }).click()
+    await expect(coordinator.getByText(/Versão publicada v1/)).toBeVisible()
+    const publishedStudent = coordinator.getByRole('row').filter({ hasText: studentName })
+    await expect(publishedStudent.getByRole('cell').nth(2)).toHaveText('5,00')
+    await captureCoverage(page)
+    await captureCoverage(coordinator)
+  } finally {
+    await coordination.close()
+  }
+})
+
+test('preserva o rascunho em conflito até confirmar a versão do servidor', async ({ page, context, browser, baseURL }) => {
+  const { stationTitle, studentName } = await prepareExam(baseURL!, { open: true })
+  const secondSession = await browser.newContext({ baseURL })
+  try {
+    const otherPage = await secondSession.newPage()
+    await openAssessment(page, stationTitle, studentName)
+    await openAssessment(otherPage, stationTitle, studentName)
+
+    const criterion = page.getByRole('group', { name: '1. Identificação segura' })
+    const otherCriterion = otherPage.getByRole('group', { name: '1. Identificação segura' })
+    const localChoice = criterion.getByRole('radio', { name: /^Não realizou/ })
+    const serverChoice = criterion.getByRole('radio', { name: /^Realizou/ })
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+    await context.setOffline(true)
+    await expect(page.getByText('Reconecte para finalizar.')).toBeVisible()
+    await criterion.getByText('Não realizou', { exact: true }).click()
+    await expect(page.getByText('Rascunho salvo neste dispositivo')).toBeVisible()
+
+    await otherCriterion.getByText('Realizou', { exact: true }).click()
+    await expect(otherCriterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
+    await expect(otherPage.getByText('Rascunho salvo no servidor')).toBeVisible()
+    await context.setOffline(false)
+
+    const discard = page.getByRole('button', { name: 'Descartar alterações locais' })
+    await expect(page.getByText('Conflito de sincronização', { exact: true })).toBeVisible()
+    await expect(localChoice).toBeChecked()
+    await expect(localChoice).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Finalizar avaliação' })).toBeDisabled()
+
+    await discard.click()
+    await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    await expect(localChoice).toBeChecked()
+    await expect(discard).toBeVisible()
+
+    await discard.click()
+    await page.getByRole('button', { name: 'Descartar e carregar versão do servidor' }).click()
+    await expect(serverChoice).toBeChecked()
+    await expect(page.getByText('Rascunho salvo no servidor')).toBeVisible()
+    await expect(discard).toHaveCount(0)
+    await captureCoverage(page)
+    await captureCoverage(otherPage)
+  } finally {
+    await secondSession.close()
+  }
+})
+
+test('reenvia uma resposta após indisponibilidade e só troca de estudante após salvar a observação', async ({ page, baseURL }) => {
+  const { stationTitle, studentName, peerName } = await prepareExam(baseURL!, { open: true, withPeer: true })
+  await openAssessment(page, stationTitle, studentName)
+  const criterion = page.getByRole('group', { name: '1. Identificação segura' })
+  await expect(criterion).toBeVisible()
+
+  const draftEndpoint = '**/draft-operations/*'
+  await page.route(draftEndpoint, route => route.fulfill({ status: 503, json: { detail: 'Indisponível' } }))
+  const failedSave = page.waitForResponse(response =>
+    response.url().includes('/draft-operations/') && response.status() === 503,
+  )
+  await criterion.getByText('Realizou', { exact: true }).click()
+  await failedSave
+  await expect(page.getByText('Sem confirmação do servidor. Verifique a conexão e tente novamente.')).toBeVisible()
+  await expect(criterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Finalizar avaliação' })).toBeDisabled()
+
+  await page.unroute(draftEndpoint)
+  await page.getByRole('button', { name: 'Tentar sincronizar' }).click()
+  await expect(page.getByText('Rascunho salvo no servidor')).toBeVisible()
+  const switchStudent = page.getByRole('button', { name: /Selecionar estudante\. Atual/ })
+  const notes = page.getByRole('textbox', { name: 'Observação adicional' })
+  await notes.fill('Revisar identificação no próximo atendimento.')
+  await expect(switchStudent).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Voltar às estações' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Salvar observação' }).click()
+  await expect(switchStudent).toBeEnabled()
+  await switchStudent.click()
+  const picker = page.getByRole('dialog', { name: 'Selecionar estudante' })
+  await expect(picker.getByRole('button', { name: new RegExp(studentName) })).toBeDisabled()
+  await picker.getByRole('button', { name: new RegExp(peerName!) }).click()
+  await picker.getByRole('button', { name: 'Abrir avaliação' }).click()
+  await expect(switchStudent).toHaveAccessibleName(new RegExp(peerName!))
+  await expect(criterion.getByRole('radio', { name: /^Realizou/ })).not.toBeChecked()
+  await expect(notes).toHaveValue('')
+
+  await switchStudent.click()
+  await picker.getByRole('button', { name: new RegExp(studentName) }).click()
+  await picker.getByRole('button', { name: 'Abrir avaliação' }).click()
+  await expect(criterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
+  await expect(notes).toHaveValue('Revisar identificação no próximo atendimento.')
+  await captureCoverage(page)
+})
+
+test('bloqueia a edição ao expirar o acesso offline e recupera a resposta ao reconectar', async ({ page, context, baseURL }) => {
+  const { stationTitle, studentName } = await prepareExam(baseURL!, { open: true })
+  await page.clock.install()
+  await openAssessment(page, stationTitle, studentName)
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+
+  await context.setOffline(true)
+  await expect(page.getByText('Reconecte para finalizar.')).toBeVisible()
+  const criterion = page.getByRole('group', { name: '1. Identificação segura' })
+  await criterion.getByText('Realizou', { exact: true }).click()
+  await expect(page.getByText('Rascunho salvo neste dispositivo')).toBeVisible()
+  await page.clock.fastForward('31:00')
+  await expect(page.getByText('O acesso offline expirou. Reconecte para recuperar a avaliação.')).toBeVisible()
+  await expect(criterion).toHaveCount(0)
+
+  await context.setOffline(false)
+  await expect(page.getByText('Rascunho salvo no servidor')).toBeVisible()
+  await expect(criterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
+  await captureCoverage(page)
+  await page.reload()
+  await expect(criterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
+  await captureCoverage(page)
+})

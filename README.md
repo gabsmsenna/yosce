@@ -36,6 +36,43 @@ Abra [a demonstração local](http://127.0.0.1:5173), selecione **Acolhimento in
 
 O perfil `demo` usa um examinador fictício fixo e uma base local. A avaliação permanece no volume do PostgreSQL após reiniciar os serviços. Para repetir a demonstração desde o início, pare o backend e use `docker compose down --volumes` para apagar a base local fictícia. Suba os serviços novamente em seguida.
 
+## Executar a suíte de testes
+
+Para rodar os testes rápidos a partir da raiz, use Java 25, Maven e uma versão do Node.js compatível com o projeto.
+
+```sh
+mvn -f backend/pom.xml test
+npm --prefix frontend ci
+npm --prefix frontend test
+```
+
+O JUnit verifica pontuação por estação, consolidação ponderada, arredondamento e dados de relatórios. O Vitest e a Testing Library verificam o editor de checklists, a sessão, os estados da avaliação, a gestão de turmas e provas, a tela de resultados e a consulta de estações e notas pelo avaliador.
+
+A suíte completa também usa Docker Compose, Python 3.10+, curl, OpenSSL e Chromium. Instale o navegador do Playwright uma vez após instalar as dependências do frontend.
+
+```sh
+npm --prefix frontend exec -- playwright install chromium
+bash scripts/test-suite.sh
+```
+
+Em Linux, se faltarem bibliotecas do navegador, o Playwright oferece `install --with-deps chromium`. Para usar um Chromium já instalado, informe seu caminho em `OSCE_TEST_CHROMIUM`. [Instalação de navegadores no Playwright](https://playwright.dev/docs/browsers)
+
+O script roda os testes rápidos, empacota o backend, gera os builds da interface e inicia um PostgreSQL descartável com as migrações reais. A API e a interface usam portas de teste escolhidas a cada execução. O script remove os recursos que criou ao terminar. O navegador usa HTTPS com um certificado temporário e as contas fictícias do perfil autenticado.
+
+| Verificação integrada | Comportamento verificado |
+| --- | --- |
+| `smoke-demo.py` | Elegibilidade, rascunho, respostas inválidas e nota 0/5/10. |
+| `smoke-authenticated.py` | Login, isolamento institucional, finalização, limites de observações e sincronização com revisões inválidas, operações repetidas e conflitos. |
+| `smoke-management.py` e `smoke-cohorts.py` | Estudantes, turmas, publicação de checklist, condições de abertura da prova e elegibilidade após abertura. |
+| `smoke-results.py` e `smoke-reports.py` | Repetição de encerramento e publicação, ocorrências, faixas de nota, retificação, auditoria, CSV e PDF com ou sem publicação vigente. |
+| Playwright | Abertura da prova, finalização e publicação da nota, conflito entre sessões, reenvio após falha de sincronização, troca de estudante com observação e expiração do acesso offline. |
+
+Ao concluir, a suíte gera dois relatórios locais de cobertura. Abra `.local/coverage/backend/index.html` para ver o Java medido pelo JaCoCo durante o JUnit e os cenários de API nos dois perfis. Abra `.local/coverage/frontend/index.html` para ver a cobertura combinada de Vitest e Chromium sobre o código TypeScript e TSX em `frontend/src`. O fluxo offline é exercitado no navegador. O código JavaScript do service worker fica fora dessa métrica.
+
+Os relatórios mostram linhas e ramificações, úteis para acompanhar caminhos de erro e condições alternativas. As versões legíveis por ferramentas ficam nos arquivos `.local/coverage/backend/jacoco.xml` e `.local/coverage/frontend/coverage-summary.json`.
+
+Em caso de falha no navegador, o Playwright grava o trace em `.local/test-results/`. Em caso de falha de infraestrutura, o script exibe os logs dos serviços que iniciou.
+
 ## Verificação da primeira fatia
 
 Com Java 25 disponível no Maven, execute os builds. Com o perfil `demo` e o PostgreSQL em execução, rode o cenário integrado da API com Python 3.10 ou superior. O script cria e limpa estudantes de teste próprios e preserva a avaliação de DEMO-001.

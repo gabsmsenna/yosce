@@ -44,6 +44,7 @@ def main():
 
         # 2. Cohort metadata validations & editing
         base_meta = {"name": f"Turma A {tag}", "academicTerm": "2026.2", "coursePeriod": 6, "studentIds": []}
+        coordinator.request(cohorts_path, "POST", {**base_meta, "coursePeriod": None}, expected=400)
         coordinator.request(cohorts_path, "POST", {**base_meta, "coursePeriod": 0}, expected=400)
         coordinator.request(cohorts_path, "POST", {**base_meta, "coursePeriod": 13}, expected=400)
         coordinator.request(cohorts_path, "POST", {**base_meta, "academicTerm": "   "}, expected=400)
@@ -73,6 +74,13 @@ def main():
             "name": f"Turma C {tag}", "academicTerm": "2027.1", "coursePeriod": 10,
             "studentIds": [s_only_a["id"]],
         })
+
+        members_path = f"{cohorts_path}/{cohort_b['id']}/students"
+        for payload in (None, {}, {"studentIds": []}, {"studentIds": [s_added_later["id"], None]},
+                        {"studentIds": [s_added_later["id"], 101]}):
+            coordinator.request(members_path, "POST", payload, expected=400)
+        updated_cohorts, _ = coordinator.request(cohorts_path)
+        assert next(group for group in updated_cohorts if group["id"] == cohort_b["id"]) == cohort_b
 
         # 3. Publish checklist & create exam with multi-cohort station (deduplication + PREPARATION sync)
         draft, _ = coordinator.request(management + "/checklists", "POST", {
@@ -132,7 +140,8 @@ def main():
         # - Restore s_only_a to cohort_c -> now exam opens cleanly!
         coordinator.request(f"{cohorts_path}/{cohort_c['id']}/students/{s_only_a['id']}", "POST")
         assert station_student_count(station_2["id"]) == 1
-        coordinator.request(exam_path + "/opening", "PUT")
+        opened, _ = coordinator.request(exam_path + "/opening", "PUT")
+        assert coordinator.request(exam_path + "/opening", "PUT")[0] == opened
 
         # 4. Immutability after OPEN:
         st1_path = f"/institutions/1/stations/{station_1['id']}"

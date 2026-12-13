@@ -12,14 +12,14 @@ from http.cookies import SimpleCookie
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, HTTPCookieProcessor, Request, build_opener
 
-ORIGIN = "https://localhost:5173"
+ORIGIN = os.environ.get("OSCE_WEB_ORIGIN", "https://localhost:5173")
 PASSWORD = os.environ.get("OSCE_FIXTURE_PASSWORD", "osce-avaliacao-demo")
 SESSION_HEADERS = {"Origin": ORIGIN, "X-OSCE-Intent": "session"}
 
 
 class Client:
     def __init__(self, cookies=True):
-        ssl_context = ssl.create_default_context(cafile=".local/localhost.crt")
+        ssl_context = ssl.create_default_context(cafile=os.environ.get("OSCE_TLS_CERT", ".local/localhost.crt"))
         handlers = [HTTPSHandler(context=ssl_context)]
         if cookies:
             handlers.append(HTTPCookieProcessor(http.cookiejar.CookieJar()))
@@ -161,7 +161,7 @@ def check_assessment():
         assert not any(student["registration"] == "DEMO-002" or student["id"] == 101 for student in eligible)
         visitor.request(prefix + "/eligible-students", expected=404)
         client.request(prefix + "/assessments/2", "PUT", expected=404)
-        for unavailable in ("INEXISTENTE", "OSCE-K4P8", "OSCE-B6M2"):
+        for unavailable in ("INEXISTENTE", "OSCE-K4P8", "OSCE-B6M2", None, "  ", "A" * 65):
             client.request(prefix + "/eligible-student", "POST", {"code": unavailable}, expected=404)
         student, _ = client.request(prefix + "/eligible-student", "POST", {"code": code.lower()})
         assert student["id"] == temp_id
@@ -172,14 +172,30 @@ def check_assessment():
         operation = {"baseRevision": 0, "position": 1, "optionId": 1}
         first_operation = path + "/draft-operations/" + str(uuid.uuid4())
         second_operation = path + "/draft-operations/" + str(uuid.uuid4())
+        initial_draft, _ = client.request(path)
+        for invalid_revision in (None, -1):
+            client.request(first_operation, "PUT", {**operation, "baseRevision": invalid_revision}, expected=422)
+        assert client.request(path)[0] == initial_draft
         assert client.request(first_operation, "PUT", operation)[0] == {"revision": 1}
         assert client.request(first_operation, "PUT", operation)[0] == {"revision": 1}
-        client.request(first_operation, "PUT", {**operation, "optionId": 2}, expected=409)
+        synchronized, _ = client.request(path)
+        for changed_operation in ({"optionId": 2}, {"baseRevision": 1}, {"position": 2}):
+            client.request(first_operation, "PUT", {**operation, **changed_operation}, expected=409)
+        assert client.request(path)[0] == synchronized
         client.request(second_operation, "PUT", {**operation, "position": 2}, expected=409)
         client.request(path + "/answers/1", "PUT", {"optionId": 1})
         client.session("refresh")
         assert client.request(path)[0]["answers"] == {"1": 1}
         client.request(path + "/finalization", "PUT", expected=422)
+        draft, _ = client.request(path)
+        annotated, _ = client.request(path + "/notes", "PUT", {"notes": "a" * 2000, "revision": draft["revision"]})
+        assert len(annotated["notes"]) == 2000
+        client.request(path + "/notes", "PUT", {"notes": "a" * 2001, "revision": annotated["revision"]}, expected=422)
+        assert client.request(path)[0] == annotated
+        cleared, _ = client.request(path + "/notes", "PUT", {"notes": "   ", "revision": annotated["revision"]})
+        assert cleared["notes"] is None and cleared["answers"] == annotated["answers"]
+        client.request(path + "/notes", "PUT", {"notes": "Desatualizada", "revision": annotated["revision"]}, expected=409)
+        assert client.request(path)[0] == cleared
         client.request(path + "/answers/2", "PUT", {"optionId": 2})
         client.request(path + "/answers/3", "PUT", {"optionId": 3})
         client.request(path + "/finalization", "PUT", {"revision": 0}, expected=409)
