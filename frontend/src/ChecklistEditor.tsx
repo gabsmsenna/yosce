@@ -409,12 +409,10 @@ export function ChecklistEditor({
 
     return (
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">Checklists</h2>
-            <p className="text-sm text-muted-foreground">
-              Consulte rascunhos em edição e versões publicadas disponíveis para as estações de prova.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-semibold text-foreground">Checklists da instituição</h2>
+            <Badge variant="secondary">{allItems.length}</Badge>
           </div>
           <Button type="button" disabled={pending} onClick={() => openEditor()}>
             <Plus />
@@ -562,7 +560,7 @@ export function ChecklistEditor({
                             : ''}
                         </>
                       ) : (
-                        'Disponível para vinculação em estações'
+                        'Versão publicada · disponível para vinculação em estações'
                       )}
                     </div>
                   </div>
@@ -574,6 +572,7 @@ export function ChecklistEditor({
                         variant="outline"
                         size="sm"
                         disabled={pending}
+                        className="min-h-10 max-sm:min-h-11"
                         onClick={() => openEditor(item.draft)}
                       >
                         <Pencil className="size-3.5" />
@@ -582,15 +581,18 @@ export function ChecklistEditor({
                     ) : item.draft ? (
                       <Button
                         type="button"
-                        variant="ghost"
+                        variant="outline"
                         size="sm"
                         disabled={pending}
+                        className="min-h-10 max-sm:min-h-11"
                         onClick={() => openEditor(item.draft)}
                       >
                         <Eye className="size-3.5" />
                         Visualizar
                       </Button>
-                    ) : null}
+                    ) : (
+                      <Badge variant="secondary">Somente vínculo</Badge>
+                    )}
                   </div>
                 </li>
               ))}

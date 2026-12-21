@@ -13,6 +13,7 @@ import {
   LogOut,
   RefreshCw,
   Search,
+  Settings,
   SlidersHorizontal,
   UserCheck,
   Users,
@@ -69,6 +70,11 @@ type HeaderConnection = {
   onRetry?: () => void
 }
 
+type HeaderSettings = {
+  active: boolean
+  onOpen: () => void
+}
+
 function Header({
   institution,
   onSwitch,
@@ -81,6 +87,7 @@ function Header({
   sectionNavigation,
   accountEmail,
   connection,
+  settings,
 }: {
   institution?: string
   onSwitch?: () => void
@@ -93,6 +100,7 @@ function Header({
   sectionNavigation?: ReactNode
   accountEmail?: string | null
   connection?: HeaderConnection
+  settings?: HeaderSettings
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
   const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine)
@@ -175,6 +183,24 @@ function Header({
           )}
           {accountIdentity && (
             <div className="hidden min-w-0 max-w-56 items-center border-l border-white/15 pl-3 sm:flex">{accountIdentity}</div>
+          )}
+          {settings && (
+            <Button
+              variant="outline"
+              onClick={settings.onOpen}
+              disabled={busy}
+              aria-label="Configurações"
+              title="Configurações"
+              aria-current={settings.active ? 'page' : undefined}
+              className={cn(
+                actionClass,
+                settings.active && 'border-white/40 bg-white/20',
+                hasDashboardMenu ? 'max-sm:w-11 max-sm:px-0' : 'max-sm:px-3',
+              )}
+            >
+              <Settings />
+              <span className="hidden lg:inline">Configurações</span>
+            </Button>
           )}
           {onRole && (
             <Button variant="outline" onClick={onRole} disabled={busy} className={actionClass}>
@@ -1213,6 +1239,7 @@ function AuthenticatedApp() {
     navigation?: ExaminerNavigation,
     sectionNavigation?: ReactNode,
     connection?: HeaderConnection,
+    settings?: HeaderSettings,
   ) => (
     <Header
       institution={institution?.name}
@@ -1225,6 +1252,7 @@ function AuthenticatedApp() {
       navigation={navigation}
       sectionNavigation={sectionNavigation}
       connection={connection}
+      settings={settings}
     />
   )
 
@@ -1243,7 +1271,7 @@ function AuthenticatedApp() {
           <Management
             key={institution.id}
             tenant={institution.id}
-            header={(busy, sections, connection) => header(busy, undefined, sections, connection)}
+            header={(busy, sections, connection, settings) => header(busy, undefined, sections, connection, settings)}
             onSessionEnded={closeSession}
           />
         ) : (

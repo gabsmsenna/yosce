@@ -353,4 +353,12 @@ describe('ChecklistEditor', () => {
     expect(confirmButton).toHaveClass('bg-primary')
     expect(confirmButton).not.toHaveClass('bg-station-action')
   })
+
+  it('padroniza a lista de checklists sem duplicar H1 e mantendo consistência visual nas linhas publicadas', () => {
+    renderEditor()
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Checklists da instituição' })).toBeVisible()
+    const viewButton = screen.getByRole('button', { name: /Visualizar/i })
+    expect(viewButton).toHaveClass('border')
+  })
 })

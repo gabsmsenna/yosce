@@ -33,9 +33,18 @@ function renderManagement() {
   render(
     <Management
       tenant={1}
-      header={(_, tabs, connection) => (
+      header={(_, tabs, connection, settings) => (
         <header>
           {tabs}
+          {settings && (
+            <button
+              type="button"
+              aria-current={settings.active ? 'page' : undefined}
+              onClick={settings.onOpen}
+            >
+              Configurações
+            </button>
+          )}
           {connection?.serverUnavailable && (
             <button type="button" onClick={connection.onRetry}>
               Servidor indisponível
@@ -304,4 +313,68 @@ it('mantém a turma vinculada quando a exclusão é recusada e remove uma turma 
   expect(screen.queryByRole('button', { name: 'Excluir turma ' + free.name })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Excluir turma ' + cohort.name })).toBeVisible()
   expect(request).toHaveBeenLastCalledWith(base + '/cohorts/92', 'DELETE', undefined)
+})
+
+it('exibe H1 contextual por seção, mantém 4 abas principais e acessa Política via Configurações', async () => {
+  request
+    .mockResolvedValueOnce(overview)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce({ showCriteria: true, showWeights: false, showObservations: true, updatedBy: null, updatedAt: null })
+  const { user } = renderManagement()
+
+  expect(await screen.findByRole('heading', { level: 1, name: 'Estudantes' })).toBeVisible()
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+    'Estudantes',
+    'Turmas',
+    'Checklists',
+    'Provas',
+  ])
+
+  await user.click(screen.getByRole('tab', { name: 'Turmas' }))
+  expect(screen.getByRole('heading', { level: 1, name: 'Turmas' })).toBeVisible()
+
+  await user.click(screen.getByRole('tab', { name: 'Checklists' }))
+  expect(screen.getByRole('heading', { level: 1, name: 'Checklists' })).toBeVisible()
+
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  expect(screen.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Configurações' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Política de relatórios' })).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: /Exibir critérios detalhados/i })).toBeChecked()
+})
+
+it('diferencia visualmente os estados das provas e exibe resumo de estações e turmas na lista', async () => {
+  request
+    .mockResolvedValueOnce({
+      ...overview,
+      exams: [
+        { id: 1, title: 'Prova preparação', status: 'PREPARATION' },
+        { id: 2, title: 'Prova aberta', status: 'OPEN' },
+        { id: 3, title: 'Prova encerrada', status: 'CLOSED' },
+        { id: 4, title: 'Prova publicada', status: 'PUBLISHED' },
+      ],
+      stations: [
+        { id: 11, examId: 2, title: 'Estação 1', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 5, cohortIds: [91] },
+        { id: 12, examId: 2, title: 'Estação 2', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 5, cohortIds: [91, 92] },
+      ],
+    })
+    .mockResolvedValueOnce([])
+
+  const { user } = renderManagement()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Estudantes' })).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+
+  const prepRow = screen.getByText('Prova preparação').closest('li')!
+  const openRow = screen.getByText('Prova aberta').closest('li')!
+  const closedRow = screen.getByText('Prova encerrada').closest('li')!
+  const publishedRow = screen.getByText('Prova publicada').closest('li')!
+
+  expect(within(prepRow).getByText('Em preparação')).toHaveClass('bg-secondary')
+  expect(within(openRow).getByText('Aberta')).toHaveClass('bg-amber-50')
+  expect(within(closedRow).getByText('Encerrada')).toHaveClass('bg-zinc-100')
+  expect(within(publishedRow).getByText('Publicada')).toHaveClass('bg-emerald-50')
+
+  expect(within(openRow).getByText('2 estações · 2 turmas')).toBeVisible()
+  expect(within(prepRow).getByText('Nenhuma estação configurada')).toBeVisible()
 })

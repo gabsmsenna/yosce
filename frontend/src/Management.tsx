@@ -9,16 +9,17 @@ import {
   ChevronRight,
   ChevronsUpDown,
   ClipboardList,
+  Clock,
   FileText,
   GraduationCap,
   History,
   Loader2,
+  Lock,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   Trash2,
   UserMinus,
   UserPlus,
@@ -107,10 +108,33 @@ const managementSections = [
   { label: 'Turmas', icon: Users },
   { label: 'Checklists', icon: FileText },
   { label: 'Provas', icon: ClipboardList },
-  { label: 'Política', icon: ShieldCheck },
 ] as const
 
 type Tab = typeof managementSections[number]['label']
+type ManagementView = Tab | 'Configurações'
+
+const sectionMeta: Record<ManagementView, { title: string; description: string }> = {
+  Estudantes: {
+    title: 'Estudantes',
+    description: 'Cadastre estudantes, acompanhe códigos institucionais e consulte históricos individuais.',
+  },
+  Turmas: {
+    title: 'Turmas',
+    description: 'Organize turmas acadêmicas, períodos e vínculos de estudantes.',
+  },
+  Checklists: {
+    title: 'Checklists',
+    description: 'Crie rascunhos de critérios e publique versões imutáveis para as estações.',
+  },
+  Provas: {
+    title: 'Provas',
+    description: 'Configure provas práticas, estações, avaliadores e acompanhe resultados.',
+  },
+  Configurações: {
+    title: 'Política de relatórios',
+    description: 'Defina quais informações aparecem nos relatórios individuais entregues aos estudantes.',
+  },
+}
 type ReportPolicy = {
   showCriteria: boolean
   showWeights: boolean
@@ -154,11 +178,28 @@ const examStatus = {
   PUBLISHED: 'Publicada',
 } as const
 const examBadgeVariant = {
-  PREPARATION: 'warning',
-  OPEN: 'success',
-  CLOSED: 'secondary',
+  PREPARATION: 'secondary',
+  OPEN: 'warning',
+  CLOSED: 'neutral',
   PUBLISHED: 'success',
 } as const
+
+function ExamStatusBadge({ status }: { status: Exam['status'] }) {
+  const Icon =
+    status === 'PREPARATION'
+      ? Clock
+      : status === 'OPEN'
+        ? Play
+        : status === 'CLOSED'
+          ? Lock
+          : CheckCircle2
+  return (
+    <Badge variant={examBadgeVariant[status]}>
+      <Icon aria-hidden className="size-3 shrink-0" />
+      {examStatus[status]}
+    </Badge>
+  )
+}
 
 export default function Management({
   tenant,
@@ -170,11 +211,12 @@ export default function Management({
     busy: boolean,
     sections: ReactNode,
     connection?: { serverUnavailable?: boolean; onRetry?: () => void },
+    settings?: { active: boolean; onOpen: () => void },
   ) => ReactNode
   onSessionEnded: (message: string) => void
 }) {
   const base = '/institutions/' + tenant + '/management'
-  const [tab, setTab] = useState<Tab>('Estudantes')
+  const [tab, setTab] = useState<ManagementView>('Estudantes')
   const [data, setData] = useState<Overview>()
   const [cohorts, setCohorts] = useState<ManagedCohort[]>([])
   const [pending, setPending] = useState(true)
@@ -274,12 +316,14 @@ export default function Management({
     }
   }
 
+  const currentSection = sectionMeta[tab]
+
   return (
     <Tabs
       asChild
       value={tab}
       onValueChange={value => {
-        setTab(value as Tab)
+        setTab(value as ManagementView)
         setError('')
         setMessage('')
         window.scrollTo(0, 0)
@@ -307,15 +351,24 @@ export default function Management({
             </TabsList>
           ),
           { serverUnavailable, onRetry: () => void load() },
+          {
+            active: tab === 'Configurações',
+            onOpen: () => {
+              setTab('Configurações')
+              setError('')
+              setMessage('')
+              window.scrollTo(0, 0)
+            },
+          },
         )}
         <main className="dashboard-content mx-auto w-full max-w-5xl px-4 pt-8 sm:px-6 sm:py-10">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                Preparar avaliação
+                {currentSection.title}
               </h1>
               <p className="text-sm text-muted-foreground">
-                Gerencie estudantes elegíveis, versões publicadas de checklists e estações da prova.
+                {currentSection.description}
               </p>
             </div>
             <div role="status" className="min-h-6">
@@ -436,7 +489,7 @@ export default function Management({
                 />
               </TabsContent>
 
-              <TabsContent value="Política">
+              <TabsContent value="Configurações">
                 <ReportPolicySettings
                   tenant={tenant}
                   pending={pending}
@@ -959,8 +1012,8 @@ function Cohorts({
 
           <Card>
             <CardContent className="p-5 sm:p-6">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-[1fr_170px_195px_170px]">
-                <div className="relative sm:col-span-3 lg:col-span-1">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_minmax(200px,auto)_minmax(185px,auto)_minmax(175px,auto)]">
+                <div className="relative sm:col-span-2 lg:col-span-1">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     aria-label="Buscar turmas"
@@ -1067,6 +1120,7 @@ function Cohorts({
                         variant="outline"
                         size="sm"
                         disabled={pending}
+                        className="min-h-10 max-sm:min-h-11"
                         onClick={() => openCohort(group.id)}
                       >
                         <Users className="size-3.5" />
@@ -1074,22 +1128,24 @@ function Cohorts({
                         <ChevronRight className="size-3.5" />
                       </Button>
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
+                        size="icon"
                         disabled={pending}
                         aria-label={`Editar turma ${group.name}`}
+                        className="h-10 w-10 max-sm:h-11 max-sm:w-11"
                         onClick={() => openEditDialog(group)}
                       >
-                        <Pencil className="size-3.5" />
+                        <Pencil className="size-4" />
                       </Button>
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
+                        size="icon"
                         disabled={pending}
                         aria-label={`Excluir turma ${group.name}`}
+                        className="h-10 w-10 text-destructive hover:bg-red-50 hover:text-destructive max-sm:h-11 max-sm:w-11"
                         onClick={() => setConfirmDeleteCohort(group)}
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-4" />
                       </Button>
                     </div>
                   </li>
@@ -1488,6 +1544,7 @@ function Students({
                           variant="outline"
                           size="sm"
                           disabled={pending}
+                          className="min-h-10 max-sm:min-h-11"
                           onClick={() => startEdit(student)}
                         >
                           <Pencil className="size-3.5" />
@@ -1497,6 +1554,7 @@ function Students({
                           variant="outline"
                           size="sm"
                           disabled={pending || loadingHistory}
+                          className="min-h-10 max-sm:min-h-11"
                           onClick={() => void loadHistory(student.id)}
                         >
                           <History className="size-3.5" />
@@ -1540,7 +1598,7 @@ function Students({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-foreground">{entry.examTitle}</span>
-                      <Badge variant={examBadgeVariant[entry.examStatus]}>{examStatus[entry.examStatus]}</Badge>
+                      <ExamStatusBadge status={entry.examStatus} />
                       {entry.publishedVersion !== null && (
                         <Badge variant="outline">Publicação v{entry.publishedVersion}</Badge>
                       )}
@@ -1791,7 +1849,7 @@ function Exams({
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <CardTitle className="text-xl">{exam.title}</CardTitle>
-                  <Badge variant={examBadgeVariant[exam.status]}>{examStatus[exam.status]}</Badge>
+                  <ExamStatusBadge status={exam.status} />
                 </div>
                 <CardDescription>
                   {stations.length} estação(ões) configurada(s) nesta prova.
@@ -1992,26 +2050,37 @@ function Exams({
 
             {data.exams.length ? (
               <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-                {data.exams.map(item => (
-                  <li
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/35"
-                  >
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-sm font-medium text-foreground">{item.title}</span>
-                      <Badge variant={examBadgeVariant[item.status]}>{examStatus[item.status]}</Badge>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={pending}
-                      onClick={() => selectExam(item.id)}
+                {data.exams.map(item => {
+                  const examStations = data.stations.filter(station => station.examId === item.id)
+                  const examCohorts = new Set(examStations.flatMap(station => station.cohortIds)).size
+                  const summaryText = examStations.length === 0
+                    ? 'Nenhuma estação configurada'
+                    : `${examStations.length} ${examStations.length === 1 ? 'estação' : 'estações'}${examCohorts > 0 ? ` · ${examCohorts} ${examCohorts === 1 ? 'turma' : 'turmas'}` : ''}`
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/35"
                     >
-                      Ver prova
-                      <ChevronRight className="size-3.5" />
-                    </Button>
-                  </li>
-                ))}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="text-sm font-medium text-foreground">{item.title}</span>
+                          <ExamStatusBadge status={item.status} />
+                        </div>
+                        <p className="text-xs text-muted-foreground">{summaryText}</p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pending}
+                        className="min-h-10 max-sm:min-h-11"
+                        onClick={() => selectExam(item.id)}
+                      >
+                        Ver prova
+                        <ChevronRight className="size-3.5" />
+                      </Button>
+                    </li>
+                  )
+                })}
               </ul>
             ) : (
               <Card>
