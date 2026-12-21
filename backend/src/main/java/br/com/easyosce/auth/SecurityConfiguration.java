@@ -4,6 +4,7 @@ import java.time.Duration;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -24,6 +25,7 @@ class SecurityConfiguration {
 
     @Bean
     @Profile("authenticated")
+    @ConditionalOnWebApplication
     SecurityFilterChain authenticated(HttpSecurity http, JwtDecoder decoder, Environment environment) {
         return http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             // Cookie-based auth endpoints enforce the browser origin and an explicit header in AuthController.
@@ -45,6 +47,7 @@ class SecurityConfiguration {
 
     @Bean
     @Profile("!authenticated")
+    @ConditionalOnWebApplication
     SecurityFilterChain fallback(HttpSecurity http, org.springframework.core.env.Environment environment) {
         return http.csrf(csrf -> csrf.disable()).logout(logout -> logout.disable())
             .authorizeHttpRequests(auth -> {
