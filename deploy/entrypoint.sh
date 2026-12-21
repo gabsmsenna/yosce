@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+if [ -d /opt/java/openjdk/bin ]; then
+    export PATH="/opt/java/openjdk/bin:${PATH}"
+fi
+
 if [ -z "${OSCE_DB_URL:-}" ] && [ -n "${PGHOST:-}" ] && [ -n "${PGDATABASE:-}" ]; then
     export OSCE_DB_URL="jdbc:postgresql://${PGHOST}:${PGPORT:-5432}/${PGDATABASE}"
 fi
