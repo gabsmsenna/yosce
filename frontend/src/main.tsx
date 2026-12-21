@@ -40,6 +40,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/sonner'
@@ -103,12 +104,14 @@ function Header({
   settings?: HeaderSettings
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine)
   const hasManagementMenu = sectionNavigation != null
   const hasDashboardMenu = hasManagementMenu || Boolean(navigation?.onNavigate)
   const connected = navigation?.connected ?? online
   const showAccount = Boolean(onLogout && (hasManagementMenu || navigation))
-  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0" alt="yosce" />
+  const hasMobileMenu = Boolean(showAccount || settings || onRole || onSwitch || onLogout)
+  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0 max-sm:w-20" alt="yosce" />
   const institutionLabel = institution ?? (home ? 'Demonstração · Dados fictícios' : '')
   const actionClass = cn(
     'border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20',
@@ -140,17 +143,10 @@ function Header({
   return (
     <header className="bg-primary text-primary-foreground [--ring:#fff]">
       <div className={cn(
-        'mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6',
-        hasDashboardMenu && 'max-sm:gap-x-2 max-sm:py-2',
+        'mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:min-h-16 sm:px-6 sm:py-2.5',
+        hasDashboardMenu && 'max-sm:flex-nowrap max-sm:gap-x-2',
       )}>
-        {hasDashboardMenu ? (
-          <div className="max-sm:min-w-0 max-sm:flex-1 max-sm:space-y-1 max-sm:[&_img]:w-21">
-            {home ? <a href="/" className="block w-fit rounded-sm">{brand}</a> : brand}
-            {(hasManagementMenu || showAccount) && institution && (
-              <p className="text-xs leading-tight text-white/85 wrap-anywhere sm:hidden">{institution}</p>
-            )}
-          </div>
-        ) : home ? <a href="/" className="rounded-sm">{brand}</a> : brand}
+        {home ? <a href="/" className="block w-fit shrink-0 rounded-sm">{brand}</a> : brand}
         {sectionNavigation ?? (navigation?.onNavigate && (
           <nav aria-label="Painel do avaliador" className="header-navigation">
             {examinerSections.map(({ id, label, icon: Icon }) => (
@@ -169,20 +165,17 @@ function Header({
           </nav>
         ))}
         <div className={cn(
-          'flex flex-wrap items-center gap-2',
-          hasDashboardMenu && 'max-sm:shrink-0 max-sm:gap-1.5',
+          'hidden flex-wrap items-center gap-2 sm:flex',
           hasDashboardMenu && 'xl:ml-auto',
         )}>
-          <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
+          <span className="max-w-48 text-xs font-medium text-white/85 wrap-anywhere">
             {institutionLabel}
           </span>
           {showConnectionStatus && (
-            <div className="hidden sm:flex">
-              <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} />
-            </div>
+            <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} />
           )}
           {accountIdentity && (
-            <div className="hidden min-w-0 max-w-56 items-center border-l border-white/15 pl-3 sm:flex">{accountIdentity}</div>
+            <div className="flex min-w-0 max-w-56 items-center border-l border-white/15 pl-3">{accountIdentity}</div>
           )}
           {settings && (
             <Button
@@ -195,7 +188,6 @@ function Header({
               className={cn(
                 actionClass,
                 settings.active && 'border-white/40 bg-white/20',
-                hasDashboardMenu ? 'max-sm:w-11 max-sm:px-0' : 'max-sm:px-3',
               )}
             >
               <Settings />
@@ -208,8 +200,8 @@ function Header({
             </Button>
           )}
           {onSwitch && (
-            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className={cn(actionClass, hasDashboardMenu ? 'max-sm:w-11 max-sm:px-0' : 'max-sm:px-3')}>
-              <Building2 /> <span className="hidden sm:inline">Trocar instituição</span>
+            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className={actionClass}>
+              <Building2 /> <span className="hidden md:inline">Trocar instituição</span>
             </Button>
           )}
           {onLogout && (
@@ -218,14 +210,100 @@ function Header({
             </Button>
           )}
         </div>
-        {(accountIdentity || showConnectionStatus || (!hasManagementMenu && institutionLabel)) && (
-          <div className="flex w-full min-w-0 items-center justify-between gap-3 sm:hidden">
-            {accountIdentity || <p className="truncate text-xs text-white/85">{institutionLabel}</p>}
-            {showConnectionStatus && (
-              <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} announce={false} />
-            )}
-          </div>
-        )}
+        <div className="flex min-w-0 items-center gap-2 sm:hidden">
+          {showConnectionStatus && (
+            <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} announce={false} />
+          )}
+          {hasMobileMenu && (
+            <Popover open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Menu da conta"
+                  title="Menu da conta"
+                  className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {initials || (hasManagementMenu ? 'C' : 'A')}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-64 space-y-2 p-3">
+                <div className="space-y-0.5 px-1">
+                  <p className="text-xs font-semibold text-foreground">
+                    {hasManagementMenu ? 'Acesso do coordenador' : 'Acesso do avaliador'}
+                  </p>
+                  {accountEmail && (
+                    <p className="truncate text-xs text-muted-foreground" title={accountEmail}>
+                      {accountEmail}
+                    </p>
+                  )}
+                  {institutionLabel && (
+                    <p className="text-xs text-muted-foreground wrap-anywhere">{institutionLabel}</p>
+                  )}
+                </div>
+                <Separator />
+                <div className="flex flex-col gap-1">
+                  {settings && (
+                    <Button
+                      type="button"
+                      variant={settings.active ? 'secondary' : 'ghost'}
+                      className="min-h-11 w-full justify-start text-foreground"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        settings.onOpen()
+                      }}
+                    >
+                      <Settings className="size-4" />
+                      Configurações
+                    </Button>
+                  )}
+                  {onRole && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="min-h-11 w-full justify-start text-foreground"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        onRole()
+                      }}
+                    >
+                      <SlidersHorizontal className="size-4" />
+                      {roleAction}
+                    </Button>
+                  )}
+                  {onSwitch && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="min-h-11 w-full justify-start text-foreground"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        onSwitch()
+                      }}
+                    >
+                      <Building2 className="size-4" />
+                      Trocar instituição
+                    </Button>
+                  )}
+                  {onLogout && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="min-h-11 w-full justify-start text-destructive hover:bg-red-50 hover:text-destructive"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        setConfirmExit(true)
+                      }}
+                    >
+                      <LogOut className="size-4" />
+                      Sair
+                    </Button>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
       </div>
       {navigation && !navigation.connected && (
         <p role="status" className="border-t border-white/15 bg-foreground px-4 py-2.5 text-sm text-white/90">

@@ -20,7 +20,7 @@
   }
 
   @media (width < 40rem) {
-    @apply min-h-14 min-w-0 flex-auto flex-col gap-1 px-1 py-1 text-center text-[0.6875rem] wrap-anywhere focus-visible:-outline-offset-2;
+    @apply min-h-14 min-w-0 flex-auto flex-col gap-1 px-1 py-1 text-center text-xs wrap-anywhere focus-visible:-outline-offset-2;
   }
 }
 
@@ -164,8 +164,4 @@ html:has([data-checklist-sticky-bar]) {
 
 .login-page {
   background-color: var(--background);
-  background-image:
-    linear-gradient(to bottom, color-mix(in srgb, var(--primary) 3%, transparent) 1px, transparent 1px),
-    linear-gradient(to right, color-mix(in srgb, var(--primary) 3%, transparent) 1px, transparent 1px);
-  background-size: 52px 52px;
 }

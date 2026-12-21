@@ -189,5 +189,7 @@ describe('avaliação de estação', () => {
     expect(selectedLabel).toHaveClass('bg-station-action', 'text-white')
     expect(unselectedLabel).toHaveClass('bg-muted/50', 'text-muted-foreground', 'border-border/60', 'cursor-default')
     expect(unselectedLabel).not.toHaveClass('cursor-pointer', 'bg-card')
+    expect(within(firstCriterion).getByText('1,0 pt')).toBeVisible()
+    expect(within(firstCriterion).getAllByText('2,0 pts').length).toBeGreaterThan(0)
   })
 })

@@ -38,7 +38,7 @@ it('avisa sobre pendências e permite cancelar o encerramento sem gravar', async
   request.mockResolvedValueOnce(openResults).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
   const { user } = renderResults()
   await user.click(await screen.findByRole('button', { name: 'Encerrar prova' }))
-  expect(screen.getByText(/1 avaliação\(ões\) pendente/)).toBeVisible()
+  expect(screen.getByText(/0 rascunhos e 1 avaliação pendente/)).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Cancelar' }))
   expect(screen.queryByRole('button', { name: 'Confirmar encerramento' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Publicar resultados' })).not.toBeInTheDocument()

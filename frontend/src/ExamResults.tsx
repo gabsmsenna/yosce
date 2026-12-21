@@ -17,6 +17,7 @@ import {
 import { HttpError, signedBlob, signedRequest, signedText } from './session'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
+import { pluralize } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -491,7 +492,7 @@ export default function ExamResults({
                 <p>
                   Confirmar encerramento da prova?{' '}
                   {pendingCount > 0
-                    ? `Ainda há ${view.counts.drafts} rascunho(s) e ${view.counts.pending} avaliação(ões) pendente(s). Nenhum rascunho será descartado, mas novos envios serão bloqueados.`
+                    ? `Ainda há ${pluralize(view.counts.drafts, 'rascunho', 'rascunhos')} e ${pluralize(view.counts.pending, 'avaliação pendente', 'avaliações pendentes')}. Nenhum rascunho será descartado, mas novos envios serão bloqueados.`
                     : 'Todas as avaliações esperadas estão concluídas ou com ocorrência registrada.'}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -794,7 +795,7 @@ export default function ExamResults({
                   {formatScore(collective.completionRatePercent)}%
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {collective.completeStudents} de {collective.eligibleStudents} estudante(s)
+                  {collective.completeStudents} de {pluralize(collective.eligibleStudents, 'estudante', 'estudantes')}
                 </div>
               </div>
               <div className="rounded-lg border border-border bg-zinc-50/70 p-3">

@@ -360,12 +360,16 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
               <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input type="search" aria-label="Buscar estação, turma ou prova" placeholder="Buscar estação, turma ou prova…" value={query} onChange={event => setQuery(event.target.value)} className="h-12 bg-card pl-10" />
             </div>
-            <div className="flex flex-wrap gap-2" aria-label="Filtrar estações" role="group">
+            <div
+              className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
+              aria-label="Filtrar estações"
+              role="group"
+            >
               {filters.map(item => {
                 if (item === 'Indisponíveis' && !entries.some(entry => status(entry) === item)) return null
                 const count = item === 'Todas' ? filtered?.length : filtered?.filter(entry => status(entry) === item).length
                 return (
-                  <Button key={item} variant={activeFilter === item ? 'default' : 'outline'} aria-pressed={activeFilter === item} className="min-h-12" onClick={() => setFilter(item)}>
+                  <Button key={item} variant={activeFilter === item ? 'default' : 'outline'} aria-pressed={activeFilter === item} className="min-h-12 shrink-0" onClick={() => setFilter(item)}>
                     {item} <span className="rounded-md bg-current/10 px-1.5 text-xs tabular-nums">{count}</span>
                   </Button>
                 )

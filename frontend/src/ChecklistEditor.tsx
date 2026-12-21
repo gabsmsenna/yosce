@@ -478,7 +478,7 @@ export function ChecklistEditor({
                     <span>{option.label}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 text-[11px] font-semibold',
+                        'rounded-full px-1.5 py-0.5 text-xs font-semibold',
                         active ? 'bg-accent text-accent-foreground' : 'bg-background/70 text-muted-foreground',
                       )}
                     >
@@ -572,7 +572,7 @@ export function ChecklistEditor({
                         variant="outline"
                         size="sm"
                         disabled={pending}
-                        className="min-h-10 max-sm:min-h-11"
+                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                         onClick={() => openEditor(item.draft)}
                       >
                         <Pencil className="size-3.5" />
@@ -584,7 +584,7 @@ export function ChecklistEditor({
                         variant="outline"
                         size="sm"
                         disabled={pending}
-                        className="min-h-10 max-sm:min-h-11"
+                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                         onClick={() => openEditor(item.draft)}
                       >
                         <Eye className="size-3.5" />

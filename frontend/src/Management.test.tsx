@@ -156,9 +156,9 @@ it('exige checklist e vínculos e conta estudantes únicos ao configurar a esta�
   expect(add).toBeDisabled()
   await user.click(screen.getByRole('checkbox', { name: /Turma A/ }))
   await user.click(screen.getByRole('checkbox', { name: /Turma B/ }))
-  expect(screen.getByText(/3 estudante\(s\) único\(s\)/)).toBeVisible()
+  expect(screen.getByText(/2 turmas selecionadas · 3 estudantes únicos elegíveis/)).toBeVisible()
   await user.click(screen.getByRole('checkbox', { name: /Turma B/ }))
-  expect(screen.getByText(/2 estudante\(s\) único\(s\)/)).toBeVisible()
+  expect(screen.getByText(/1 turma selecionada · 2 estudantes únicos elegíveis/)).toBeVisible()
   await user.click(screen.getByRole('checkbox', { name: /Turma B/ }))
   await user.click(add)
 

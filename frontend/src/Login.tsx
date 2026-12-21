@@ -61,7 +61,7 @@ export function Login({ pending, error, onLogin }: {
               <Label htmlFor="login-password">Senha</Label>
               <button
                 type="button" aria-haspopup="dialog" onClick={() => setShowHelp(true)}
-                className="min-h-6 rounded-sm text-sm font-medium text-primary hover:underline underline-offset-4"
+                className="inline-flex min-h-10 items-center rounded-sm px-1 text-sm font-medium text-primary hover:underline underline-offset-4 [@media(pointer:coarse)]:min-h-11"
               >
                 Esqueci minha senha
               </button>

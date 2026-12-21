@@ -107,6 +107,7 @@ it('personaliza o estado vazio por filtro e oferece retorno rápido para todas a
 
   await user.click(screen.getByRole('button', { name: /Concluídas/ }))
   expect(screen.getByText(/Nenhuma estação em "Concluídas" no momento/i)).toBeVisible()
+  expect(screen.getByRole('group', { name: 'Filtrar estações' })).toHaveClass('overflow-x-auto', 'flex-nowrap')
   await user.click(screen.getByRole('button', { name: 'Ver todas as estações' }))
   expect(screen.getByRole('heading', { name: 'Triagem' })).toBeVisible()
 })

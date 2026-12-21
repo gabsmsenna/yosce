@@ -9,6 +9,7 @@ import { Alert, AlertDescription } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Progress } from './components/ui/progress'
+import { formatPoints } from './lib/format'
 import { cn } from './lib/utils'
 
 const number = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
@@ -150,7 +151,7 @@ export function AssessmentWorkspace({
                     {String(criterion.position).padStart(2, '0')}
                   </span>
                   <p aria-hidden className="min-w-0 text-sm leading-snug font-semibold wrap-anywhere sm:text-base">{criterion.label}</p>
-                  <Badge variant="secondary" aria-label={`Máximo de ${number.format(maximum)} pontos`} className="px-2">{number.format(maximum)} pts</Badge>
+                  <Badge variant="secondary" aria-label={`Máximo de ${number.format(maximum)} ${maximum === 1 ? 'ponto' : 'pontos'}`} className="px-2">{formatPoints(maximum, number)}</Badge>
                   {pendingPositions.has(criterion.position) && (
                     <span className="col-start-2 text-xs font-medium text-amber-800">Salvo neste dispositivo</span>
                   )}
@@ -175,7 +176,7 @@ export function AssessmentWorkspace({
                         <input type="radio" name={`criterion-${criterion.position}`} checked={checked} onChange={() => onAnswer(criterion.position, option.id)} className="sr-only" />
                         <Icon aria-hidden className="size-4 shrink-0" />
                         <span className="min-w-0 wrap-anywhere">{option.label}</span>
-                        <span className={cn('shrink-0 text-xs', checked ? 'text-white' : 'text-muted-foreground')}>{number.format(option.points)} pts</span>
+                        <span className={cn('shrink-0 text-xs', checked ? 'text-white' : 'text-muted-foreground')}>{formatPoints(option.points, number)}</span>
                       </label>
                     )
                   })}
@@ -252,7 +253,7 @@ export function EvaluationReview({ assessment, summary, notes, busy, blocked, on
             <div key={kind} className={cn('rounded-lg border p-3', tone)}>
               <dt className="flex items-center gap-1.5 text-xs font-medium"><Icon aria-hidden className="size-4 shrink-0" /> {label}</dt>
               <dd className="mt-1 text-sm font-semibold">{count} {count === 1 ? 'critério' : 'critérios'}</dd>
-              <dd className="text-xs">{number.format(cents / 100)} pts do checklist</dd>
+              <dd className="text-xs">{formatPoints(cents / 100, number)} do checklist</dd>
             </div>
           )
         })}

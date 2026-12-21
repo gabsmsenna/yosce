@@ -52,6 +52,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { pluralize } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type Student = { id: number; name: string; registration: string; code: string }
@@ -1120,7 +1121,7 @@ function Cohorts({
                         variant="outline"
                         size="sm"
                         disabled={pending}
-                        className="min-h-10 max-sm:min-h-11"
+                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                         onClick={() => openCohort(group.id)}
                       >
                         <Users className="size-3.5" />
@@ -1530,7 +1531,7 @@ function Students({
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <span>Matrícula {student.registration}</span>
                           {studentCohorts.map(group => (
-                            <Badge key={group.id} variant="outline" className="text-[11px]">
+                            <Badge key={group.id} variant="outline">
                               {group.name}
                             </Badge>
                           ))}
@@ -1544,7 +1545,7 @@ function Students({
                           variant="outline"
                           size="sm"
                           disabled={pending}
-                          className="min-h-10 max-sm:min-h-11"
+                          className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                           onClick={() => startEdit(student)}
                         >
                           <Pencil className="size-3.5" />
@@ -1554,7 +1555,7 @@ function Students({
                           variant="outline"
                           size="sm"
                           disabled={pending || loadingHistory}
-                          className="min-h-10 max-sm:min-h-11"
+                          className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                           onClick={() => void loadHistory(student.id)}
                         >
                           <History className="size-3.5" />
@@ -1584,7 +1585,7 @@ function Students({
                 Histórico individual — {history.name}
               </CardTitle>
               <CardDescription>
-                Matrícula {history.registration} · {history.exams.length} prova(s) registrada(s)
+                Matrícula {history.registration} · {pluralize(history.exams.length, 'prova registrada', 'provas registradas')}
               </CardDescription>
             </div>
             <Button variant="ghost" size="sm" onClick={() => setHistory(undefined)}>
@@ -1852,7 +1853,7 @@ function Exams({
                   <ExamStatusBadge status={exam.status} />
                 </div>
                 <CardDescription>
-                  {stations.length} estação(ões) configurada(s) nesta prova.
+                  {pluralize(stations.length, 'estação configurada', 'estações configuradas')} nesta prova.
                 </CardDescription>
               </div>
               {exam.status === 'PREPARATION' && stations.length > 0 && (
@@ -1886,7 +1887,7 @@ function Exams({
                       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         <Badge variant="outline">
                           <Users className="size-3" />
-                          {item.examinerCount} avaliador(es)
+                          {pluralize(item.examinerCount, 'avaliador', 'avaliadores')}
                         </Badge>
                         {item.cohortIds.length > 0 && (
                           <Badge variant="outline">
@@ -1894,10 +1895,10 @@ function Exams({
                             {item.cohortIds
                               .map(id => cohortMap.get(id)?.name)
                               .filter(Boolean)
-                              .join(', ') || `${item.cohortIds.length} turma(s)`}
+                              .join(', ') || pluralize(item.cohortIds.length, 'turma', 'turmas')}
                           </Badge>
                         )}
-                        <Badge variant="outline">{item.studentCount} estudante(s)</Badge>
+                        <Badge variant="outline">{pluralize(item.studentCount, 'estudante', 'estudantes')}</Badge>
                         <Badge variant="secondary">Peso {item.weight}</Badge>
                       </div>
                     </li>
@@ -1985,7 +1986,7 @@ function Exams({
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <p className="text-xs text-muted-foreground">
                             {cohortIds.length > 0
-                              ? `${cohortIds.length} turma(s) selecionada(s) · ${selectedUniqueStudents} estudante(s) único(s) elegível(is) nesta estação.`
+                              ? `${pluralize(cohortIds.length, 'turma selecionada', 'turmas selecionadas')} · ${pluralize(selectedUniqueStudents, 'estudante único elegível', 'estudantes únicos elegíveis')} nesta estação.`
                               : 'Selecione uma ou mais turmas com estudantes vinculados.'}
                           </p>
                           <Button type="submit" disabled={!version || !examinerIds.length || !cohortIds.length}>
@@ -2072,7 +2073,7 @@ function Exams({
                         variant="outline"
                         size="sm"
                         disabled={pending}
-                        className="min-h-10 max-sm:min-h-11"
+                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                         onClick={() => selectExam(item.id)}
                       >
                         Ver prova
