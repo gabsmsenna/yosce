@@ -125,11 +125,12 @@ O cenário inclui login, renovação, revogação, isolamento na API e no banco,
 Use a mesma [demonstração em HTTPS](#executar-a-segunda-fatia-com-login). Entre com **coordenador@example.test** e a senha fictícia usada pelos avaliadores. Essa conta gerencia a Uniosce.
 
 1. Em **Estudantes**, cadastre nome e matrícula e anote o código gerado.
-2. Em **Checklists**, crie um critério, salve o rascunho e publique.
-3. Em **Provas**, crie uma prova e adicione uma estação. Selecione a versão publicada, o estudante novo e o **Examinador de demonstração**.
-4. Abra a prova e entre como **avaliador@example.test**. No painel da Uniosce, selecione a estação criada. Selecione o estudante na lista da estação e confirme a identidade para finalizar o checklist. A busca pelo código também está disponível.
+2. Em **Turmas**, vincule o estudante a uma turma.
+3. Em **Checklists**, crie um critério, salve o rascunho e publique.
+4. Em **Provas**, selecione as turmas elegíveis ao criar a prova. Adicione uma estação com a versão publicada e o **Examinador de demonstração**.
+5. Abra a prova e entre como **avaliador@example.test**. No painel da Uniosce, selecione a estação criada. Selecione o estudante na lista da estação e confirme a identidade para finalizar o checklist. A busca pelo código também está disponível.
 
-Em **Preparar avaliação → Turmas**, a coordenação pode cadastrar turmas, editar seus nomes e vincular estudantes da instituição. O avaliador encontra esses grupos em **Turmas e alunos** e pode buscar as próprias estações pelo nome da turma. Durante a aplicação, a lista de elegíveis continua sendo a configurada na estação. Em **Notas e relatórios**, a média considera as avaliações finalizadas pelo próprio avaliador nas estações atribuídas.
+Em **Preparar avaliação → Turmas**, a coordenação pode cadastrar turmas, editar seus nomes e vincular estudantes da instituição. O avaliador encontra esses grupos em **Turmas e alunos** e pode buscar as próprias estações pelo nome da turma. Todas as estações recebem os estudantes das turmas selecionadas para a prova. A lista de elegíveis fica congelada na abertura. Em **Notas e relatórios**, a média considera as avaliações finalizadas pelo próprio avaliador nas estações atribuídas.
 
 Durante a avaliação, a nota parcial usa o total máximo do checklist para calcular a nota de 0 a 10. Após responder todos os critérios e sincronizar as respostas, use **Finalizar avaliação** para revisar a nota, os pontos por categoria e a observação. A confirmação salva a nota e a observação juntas. Em seguida, o seletor permite escolher outro estudante da mesma estação.
 
