@@ -88,11 +88,17 @@ def main():
         published, _ = coordinator.request(draft_path + "/publication", "PUT")
         coordinator.request(draft_path, "PUT", checklist, expected=409)
 
-        exam, _ = coordinator.request(management + "/exams", "POST", {"title": tag})
+        exams_path = management + "/exams"
+        coordinator.request(exams_path, "POST", {"title": tag}, expected=422)
+        for invalid_ids in ([], [None], [0], [2], [empty_cohort["id"]], [cohort["id"], empty_cohort["id"]]):
+            coordinator.request(exams_path, "POST", {"title": tag, "cohortIds": invalid_ids}, expected=422)
+        assert not any(row["title"] == tag for row in coordinator.request(management)[0]["exams"])
+        exam, _ = coordinator.request(exams_path, "POST", {"title": tag, "cohortIds": [cohort["id"]]})
+        assert exam["cohortIds"] == [cohort["id"]] and exam["studentCount"] == 1
         exam_path = f"{management}/exams/{exam['id']}"
         coordinator.request(exam_path + "/opening", "PUT", expected=422)
         config = {"title": tag, "checklistId": published["publishedVersionId"], "weight": 1,
-                  "examinerIds": [1], "cohortIds": [cohort["id"]]}
+                  "examinerIds": [1]}
         for weight in (None, -1, 0, 10000, 1.001):
             coordinator.request(exam_path + "/stations", "POST", {**config, "weight": weight}, expected=422)
         for examiner_ids in (None, [], [None], [0], [1] * 501, [2]):
@@ -100,11 +106,10 @@ def main():
         overview = coordinator.request(management)[0]
         assert not any(row["examId"] == exam["id"] for row in overview["stations"])
         assert next(row for row in overview["exams"] if row["id"] == exam["id"])["status"] == "PREPARATION"
-        coordinator.request(exam_path + "/stations", "POST", {**config, "cohortIds": [empty_cohort["id"]]}, expected=422)
         coordinator.request(f"{cohorts_path}/{empty_cohort['id']}", "DELETE", expected=204)
         empty_cohort = None
         station, _ = coordinator.request(exam_path + "/stations", "POST", config)
-        assert station["cohortIds"] == [cohort["id"]] and station["studentCount"] == 1
+        assert "cohortIds" not in station and station["studentCount"] == 1
         coordinator.request(cohort_path, "DELETE", expected=409)
         station_path = f"/institutions/1/stations/{station['id']}"
         identification = {"code": student["code"]}
@@ -140,7 +145,7 @@ def main():
             delete from assessment_answer where tenant_id = 1 and station_id = {station_id};
             delete from assessment where tenant_id = 1 and station_id = {station_id};
             delete from station_student where tenant_id = 1 and station_id = {station_id};
-            delete from station_cohort where tenant_id = 1 and station_id = {station_id};
+            delete from exam_cohort where tenant_id = 1 and exam_id = {exam_id};
             delete from station_examiner where tenant_id = 1 and station_id = {station_id};
             delete from station where tenant_id = 1 and id = {station_id};
             delete from exam where tenant_id = 1 and id = {exam_id};

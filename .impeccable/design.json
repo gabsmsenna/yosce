@@ -1,74 +1,148 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-13T00:08:46.426806+00:00",
+  "generatedAt": "2026-12-21T11:03:00.000Z",
   "title": "Sistema visual da yosce",
   "extensions": {
     "colorMeta": {
       "primary": {
         "role": "primary",
-        "displayName": "Azul-marinho da marca"
-      },
-      "brand-accent": {
-        "role": "tertiary",
-        "displayName": "Terracota"
+        "displayName": "Azul-marinho da marca",
+        "tonalRamp": ["#0f1a26", "#182632", "#23374d", "#34506e", "#50708f", "#7a97b3", "#b2c5d8", "#e7eef1"]
       },
       "station-action": {
         "role": "secondary",
-        "displayName": "Verde operacional"
+        "displayName": "Verde operacional",
+        "tonalRamp": ["#162c26", "#23433a", "#376357", "#4c8071", "#6c9e90", "#95bdb2", "#c3ddd6", "#e8f4f0"]
+      },
+      "brand-accent": {
+        "role": "tertiary",
+        "displayName": "Terracota",
+        "tonalRamp": ["#4a2015", "#763726", "#ad583e", "#c7745b", "#dd967f", "#edb8a6", "#ffccb8", "#fff0ea"]
       },
       "evaluation-partial": {
         "role": "semantic",
-        "displayName": "Âmbar da avaliação"
+        "displayName": "Âmbar da avaliação",
+        "tonalRamp": ["#452406", "#6d3b0c", "#965313", "#b87028", "#d49147", "#e8b679", "#f6d8ae", "#fef3c7"]
       },
       "evaluation-zero": {
         "role": "semantic",
-        "displayName": "Vermelho da avaliação"
+        "displayName": "Vermelho da avaliação",
+        "tonalRamp": ["#4d1711", "#7a271d", "#a83b2d", "#c65849", "#dc7c6f", "#eca59b", "#f8cfc9", "#fef2f2"]
+      },
+      "destructive": {
+        "role": "semantic",
+        "displayName": "Vermelho destrutivo",
+        "tonalRamp": ["#450a0a", "#7f1d1d", "#b91c1c", "#dc2626", "#ef4444", "#f87171", "#fca5a5", "#fef2f2"]
       },
       "background": {
         "role": "neutral",
-        "displayName": "Fundo claro"
+        "displayName": "Fundo claro",
+        "tonalRamp": ["#182632", "#314452", "#49606e", "#6d8390", "#96aab5", "#c4d4db", "#d6dfe3", "#f2f4f2"]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Superfície de cartão",
+        "tonalRamp": ["#182632", "#364957", "#556a78", "#7c919e", "#a8b8c2", "#d6dfe3", "#ebefef", "#ffffff"]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Título de página",
+        "purpose": "Títulos contextuais de seção e identificação da estação com números tabulares."
+      },
+      "body": {
+        "displayName": "Corpo e controles",
+        "purpose": "Rótulos, descrições, critérios de checklist e feedbacks operacionais (piso mínimo de 12px)."
       }
     },
     "motion": [
       {
         "name": "state-transition",
         "value": "150ms",
-        "purpose": "Transição de cor e progresso nos controles."
+        "purpose": "Transição de cor, borda e progresso nos controles interativos."
       }
     ],
     "breakpoints": [
-      {
-        "name": "sm",
-        "value": "640px"
-      },
-      {
-        "name": "md",
-        "value": "768px"
-      },
-      {
-        "name": "lg",
-        "value": "1024px"
-      }
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
     ],
     "shadows": [
       {
+        "name": "sticky-bar",
+        "value": "0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1)",
+        "purpose": "Elevação discreta da barra sticky de ações no editor de checklist."
+      },
+      {
         "name": "dialog",
         "value": "0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1)",
-        "purpose": "Elevação de diálogo modal."
+        "purpose": "Elevação de diálogo modal Radix."
       }
     ]
   },
   "narrative": {
-    "overview": "Marca yosce em azul-marinho e terracota, com superfícies claras e contraste para a rotina de avaliação."
+    "overview": "Sistema visual construído em Tailwind CSS v4 + shadcn/ui (New York / Zinc) + Lucide React, calibrado ao nível de precisão operacional de Linear, Vercel e Cal.com. Projetado tablet-first para a jornada do examinador em sala OSCE e estruturado para escalar para as telas de gestão da coordenação no desktop.",
+    "keyCharacteristics": [
+      "Paleta azul-marinho (#23374d) sobre superfícies claras (#f2f4f2 / #ffffff) com verde operacional (#376357) restrito à jornada clínica e confirmação.",
+      "Tipografia Inter com números tabulares e piso mínimo de 12 px.",
+      "Alvos táteis ≥ 48–56 px na sala de prova e ≥ 40–44 px na gestão.",
+      "Zero dependência apenas de cor: estados críticos sempre combinam cor, ícone e rótulo."
+    ],
+    "dos": [
+      "Usar --primary (#23374d) para CTAs da gestão e navegação.",
+      "Usar --station-action (#376357) para iniciar estação, critérios realizados e resultados publicados.",
+      "Usar variantes neutras (secondary/outline) para notas numéricas tabulares."
+    ],
+    "donts": [
+      "Não exibir nota parcial 0,0 / 10 quando nenhum critério foi respondido.",
+      "Não usar verde em notas numéricas nem em CTAs genéricos da gestão.",
+      "Não usar textos abaixo de 12 px nem fundos quadriculados decorativos."
+    ]
   },
   "components": [
     {
       "name": "Botão primário",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Ação principal do painel.",
-      "html": "<button class=\"ds-button-primary\" type=\"button\">Abrir tela de avaliação</button>",
-      "css": ".ds-button-primary { min-height: 44px; padding: 8px 16px; border: 0; border-radius: 0.625rem; background: #23374d; color: #fff; font: 500 0.875rem Inter, system-ui, sans-serif; cursor: pointer; transition: background-color 150ms; } .ds-button-primary:hover { background: #182632; } .ds-button-primary:focus-visible { outline: 2px solid #23374d; outline-offset: 2px; }"
+      "description": "CTA principal da plataforma e ações primárias da gestão.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Publicar checklist</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 0; border-radius: 0.625rem; background: var(--primary, #23374d); color: var(--primary-foreground, #ffffff); font: 500 0.875rem Inter, system-ui, sans-serif; cursor: pointer; transition: background-color 150ms; } .ds-btn-primary:hover { background: var(--foreground, #182632); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring, #23374d); outline-offset: 2px; }"
+    },
+    {
+      "name": "Botão de ação clínica",
+      "kind": "button",
+      "description": "Ação exclusiva para iniciar estação no painel do avaliador.",
+      "html": "<button class=\"ds-btn-clinical\" type=\"button\">Iniciar estação</button>",
+      "css": ".ds-btn-clinical { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 18px; border: 0; border-radius: 0.625rem; background: var(--station-action, #376357); color: #ffffff; font: 500 0.875rem Inter, system-ui, sans-serif; cursor: pointer; transition: opacity 150ms; } .ds-btn-clinical:hover { opacity: 0.92; } .ds-btn-clinical:focus-visible { outline: 2px solid var(--ring, #23374d); outline-offset: 2px; }"
+    },
+    {
+      "name": "Checkbox padronizado",
+      "kind": "input",
+      "description": "Seleção acessível com tokens primários em Política de relatórios, Login e Vínculos.",
+      "html": "<label class=\"ds-checkbox-label\"><span class=\"ds-checkbox-box\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"/></svg></span><span>Exibir critérios detalhados</span></label>",
+      "css": ".ds-checkbox-label { display: inline-flex; align-items: center; gap: 10px; font: 500 0.875rem Inter, system-ui, sans-serif; color: var(--foreground, #182632); cursor: pointer; } .ds-checkbox-box { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 5px; border: 1px solid var(--primary, #23374d); background: var(--primary, #23374d); color: #ffffff; }"
+    },
+    {
+      "name": "Indicador de conectividade",
+      "kind": "chip",
+      "description": "Pílula única de status real de rede e API usada no cabeçalho dos painéis e da sala de prova.",
+      "html": "<div class=\"ds-conn-bar\"><span class=\"ds-conn-pill ds-conn-online\">Online</span><span class=\"ds-conn-pill ds-conn-error\">Servidor indisponível</span></div>",
+      "css": ".ds-conn-bar { display: inline-flex; gap: 8px; padding: 10px 12px; border-radius: 0.625rem; background: var(--primary, #23374d); font: 500 0.75rem Inter, system-ui, sans-serif; } .ds-conn-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 9999px; border: 1px solid rgb(255 255 255 / 0.2); } .ds-conn-online { background: rgb(255 255 255 / 0.08); color: #ffffff; } .ds-conn-error { border-color: rgb(255 204 184 / 0.4); background: rgb(173 88 62 / 0.35); color: var(--brand-light, #ffccb8); }"
+    },
+    {
+      "name": "Badge de estado e nota",
+      "kind": "chip",
+      "description": "Badges semânticos para estados de prova e notas numéricas neutras tabulares.",
+      "html": "<div class=\"ds-badges\"><span class=\"ds-badge ds-badge-amber\">Aberta</span><span class=\"ds-badge ds-badge-green\">Publicada</span><span class=\"ds-badge ds-badge-neutral\">8,5 / 10</span></div>",
+      "css": ".ds-badges { display: inline-flex; gap: 8px; font: 500 0.75rem Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; } .ds-badge { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 9999px; border: 1px solid transparent; } .ds-badge-amber { background: #fffbeb; border-color: #fde68a; color: #92400e; } .ds-badge-green { background: #ecfdf5; border-color: #a7f3d0; color: #047857; } .ds-badge-neutral { background: var(--secondary, #ebefef); border-color: var(--border, #d6dfe3); color: var(--muted-foreground, #49606e); }"
+    },
+    {
+      "name": "Cartão de estação",
+      "kind": "card",
+      "description": "Cartão do painel do avaliador com nome da estação no topo e contexto secundário abaixo.",
+      "html": "<article class=\"ds-card\"><div class=\"ds-card-top\"><strong>Acolhimento inicial</strong><span class=\"ds-card-tag\">Em andamento</span></div><p class=\"ds-card-meta\">Turma Clínica A · OSCE 2026.2 · Checklist v1</p></article>",
+      "css": ".ds-card { max-width: 340px; padding: 20px; border-radius: 0.75rem; border: 1px solid var(--brand-accent, #ad583e); background: var(--card, #ffffff); color: var(--foreground, #182632); font-family: Inter, system-ui, sans-serif; } .ds-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; font-size: 1rem; } .ds-card-tag { padding: 2px 10px; border-radius: 9999px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 0.75rem; font-weight: 500; } .ds-card-meta { margin: 8px 0 0; font-size: 0.75rem; color: var(--muted-foreground, #49606e); }"
     }
   ]
 }

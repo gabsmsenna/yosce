@@ -12,9 +12,8 @@ import {
   Lock,
   LogOut,
   RefreshCw,
-  Wifi,
-  WifiOff,
   Search,
+  Settings,
   SlidersHorizontal,
   UserCheck,
   Users,
@@ -32,6 +31,7 @@ import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashb
 import type { ExaminerNavigation, ExaminerSection } from './ExaminerDashboard'
 import { ConfirmDialog } from './ConfirmDialog'
 import { AssessmentWorkspace, EvaluationReview, EvaluationStudentPicker, evaluationSummary } from './AssessmentWorkspace'
+import { ConnectionStatus, resolveConnectionState, type ConnectionState } from './components/ConnectionStatus'
 import darkLogo from './assets/yosce-dark.webp'
 import { Login } from './Login'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -40,6 +40,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/sonner'
@@ -64,6 +65,17 @@ function subscribeToConnection(onChange: () => void) {
   }
 }
 
+type HeaderConnection = {
+  state?: ConnectionState
+  serverUnavailable?: boolean
+  onRetry?: () => void
+}
+
+type HeaderSettings = {
+  active: boolean
+  onOpen: () => void
+}
+
 function Header({
   institution,
   onSwitch,
@@ -75,6 +87,8 @@ function Header({
   navigation,
   sectionNavigation,
   accountEmail,
+  connection,
+  settings,
 }: {
   institution?: string
   onSwitch?: () => void
@@ -86,27 +100,33 @@ function Header({
   navigation?: ExaminerNavigation
   sectionNavigation?: ReactNode
   accountEmail?: string | null
+  connection?: HeaderConnection
+  settings?: HeaderSettings
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine)
   const hasManagementMenu = sectionNavigation != null
   const hasDashboardMenu = hasManagementMenu || Boolean(navigation?.onNavigate)
   const connected = navigation?.connected ?? online
   const showAccount = Boolean(onLogout && (hasManagementMenu || navigation))
-  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0" alt="yosce" />
+  const hasMobileMenu = Boolean(showAccount || settings || onRole || onSwitch || onLogout)
+  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0 max-sm:w-20" alt="yosce" />
   const institutionLabel = institution ?? (home ? 'Demonstração · Dados fictícios' : '')
   const actionClass = cn(
     'border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20',
     hasDashboardMenu && 'max-sm:gap-1.5 max-sm:px-2.5 max-sm:text-xs',
   )
-  const connectionStatus = (hasManagementMenu || navigation) && (
-    <span role="status" className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
-      {connected
-        ? <span aria-hidden className="size-2 rounded-full bg-emerald-400" />
-        : <WifiOff aria-hidden className="size-3.5" />}
-      {connected ? 'Online' : 'Sem conexão'}
-    </span>
-  )
+  const connectionState =
+    connection?.state ??
+    navigation?.connectionState ??
+    resolveConnectionState({
+      online: connected,
+      serverUnavailable: connection?.serverUnavailable,
+      offlineDraft: navigation?.offlineDraft,
+    })
+  const retryConnection = connection?.onRetry ?? navigation?.onRetryConnection
+  const showConnectionStatus = Boolean(hasManagementMenu || navigation)
   const initials = accountEmail?.split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toLocaleUpperCase('pt-BR')
   const accountIdentity = showAccount && (
     <div className="flex min-w-0 items-center gap-2.5 text-white">
@@ -123,17 +143,10 @@ function Header({
   return (
     <header className="bg-primary text-primary-foreground [--ring:#fff]">
       <div className={cn(
-        'mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5 sm:px-6',
-        hasDashboardMenu && 'max-sm:gap-x-2 max-sm:py-2',
+        'mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:min-h-16 sm:px-6 sm:py-2.5',
+        hasDashboardMenu && 'max-sm:flex-nowrap max-sm:gap-x-2',
       )}>
-        {hasDashboardMenu ? (
-          <div className="max-sm:min-w-0 max-sm:flex-1 max-sm:space-y-1 max-sm:[&_img]:w-21">
-            {home ? <a href="/" className="block w-fit rounded-sm">{brand}</a> : brand}
-            {(hasManagementMenu || showAccount) && institution && (
-              <p className="text-xs leading-tight text-white/85 wrap-anywhere sm:hidden">{institution}</p>
-            )}
-          </div>
-        ) : home ? <a href="/" className="rounded-sm">{brand}</a> : brand}
+        {home ? <a href="/" className="block w-fit shrink-0 rounded-sm">{brand}</a> : brand}
         {sectionNavigation ?? (navigation?.onNavigate && (
           <nav aria-label="Painel do avaliador" className="header-navigation">
             {examinerSections.map(({ id, label, icon: Icon }) => (
@@ -152,16 +165,34 @@ function Header({
           </nav>
         ))}
         <div className={cn(
-          'flex flex-wrap items-center gap-2',
-          hasDashboardMenu && 'max-sm:shrink-0 max-sm:gap-1.5',
+          'hidden flex-wrap items-center gap-2 sm:flex',
           hasDashboardMenu && 'xl:ml-auto',
         )}>
-          <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
+          <span className="max-w-48 text-xs font-medium text-white/85 wrap-anywhere">
             {institutionLabel}
           </span>
-          {connectionStatus && <div className="hidden sm:flex">{connectionStatus}</div>}
+          {showConnectionStatus && (
+            <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} />
+          )}
           {accountIdentity && (
-            <div className="hidden min-w-0 max-w-56 items-center border-l border-white/15 pl-3 sm:flex">{accountIdentity}</div>
+            <div className="flex min-w-0 max-w-56 items-center border-l border-white/15 pl-3">{accountIdentity}</div>
+          )}
+          {settings && (
+            <Button
+              variant="outline"
+              onClick={settings.onOpen}
+              disabled={busy}
+              aria-label="Configurações"
+              title="Configurações"
+              aria-current={settings.active ? 'page' : undefined}
+              className={cn(
+                actionClass,
+                settings.active && 'border-white/40 bg-white/20',
+              )}
+            >
+              <Settings />
+              <span className="hidden lg:inline">Configurações</span>
+            </Button>
           )}
           {onRole && (
             <Button variant="outline" onClick={onRole} disabled={busy} className={actionClass}>
@@ -169,8 +200,8 @@ function Header({
             </Button>
           )}
           {onSwitch && (
-            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className={cn(actionClass, hasDashboardMenu ? 'max-sm:w-11 max-sm:px-0' : 'max-sm:px-3')}>
-              <Building2 /> <span className="hidden sm:inline">Trocar instituição</span>
+            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className={actionClass}>
+              <Building2 /> <span className="hidden md:inline">Trocar instituição</span>
             </Button>
           )}
           {onLogout && (
@@ -179,12 +210,100 @@ function Header({
             </Button>
           )}
         </div>
-        {(accountIdentity || connectionStatus || (!hasManagementMenu && institutionLabel)) && (
-          <div className="flex w-full min-w-0 items-center justify-between gap-3 sm:hidden">
-            {accountIdentity || <p className="truncate text-xs text-white/85">{institutionLabel}</p>}
-            {connectionStatus}
-          </div>
-        )}
+        <div className="flex min-w-0 items-center gap-2 sm:hidden">
+          {showConnectionStatus && (
+            <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} announce={false} />
+          )}
+          {hasMobileMenu && (
+            <Popover open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label="Menu da conta"
+                  title="Menu da conta"
+                  className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {initials || (hasManagementMenu ? 'C' : 'A')}
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-64 space-y-2 p-3">
+                <div className="space-y-0.5 px-1">
+                  <p className="text-xs font-semibold text-foreground">
+                    {hasManagementMenu ? 'Acesso do coordenador' : 'Acesso do avaliador'}
+                  </p>
+                  {accountEmail && (
+                    <p className="truncate text-xs text-muted-foreground" title={accountEmail}>
+                      {accountEmail}
+                    </p>
+                  )}
+                  {institutionLabel && (
+                    <p className="text-xs text-muted-foreground wrap-anywhere">{institutionLabel}</p>
+                  )}
+                </div>
+                <Separator />
+                <div className="flex flex-col gap-1">
+                  {settings && (
+                    <Button
+                      type="button"
+                      variant={settings.active ? 'secondary' : 'ghost'}
+                      className="min-h-11 w-full justify-start text-foreground"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        settings.onOpen()
+                      }}
+                    >
+                      <Settings className="size-4" />
+                      Configurações
+                    </Button>
+                  )}
+                  {onRole && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="min-h-11 w-full justify-start text-foreground"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        onRole()
+                      }}
+                    >
+                      <SlidersHorizontal className="size-4" />
+                      {roleAction}
+                    </Button>
+                  )}
+                  {onSwitch && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="min-h-11 w-full justify-start text-foreground"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        onSwitch()
+                      }}
+                    >
+                      <Building2 className="size-4" />
+                      Trocar instituição
+                    </Button>
+                  )}
+                  {onLogout && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="min-h-11 w-full justify-start text-destructive hover:bg-red-50 hover:text-destructive"
+                      onClick={() => {
+                        setAccountMenuOpen(false)
+                        setConfirmExit(true)
+                      }}
+                    >
+                      <LogOut className="size-4" />
+                      Sair
+                    </Button>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
       </div>
       {navigation && !navigation.connected && (
         <p role="status" className="border-t border-white/15 bg-foreground px-4 py-2.5 text-sm text-white/90">
@@ -245,6 +364,7 @@ function AssessmentApp({
   const [discarding, setDiscarding] = useState(false)
   const [storageError, setStorageError] = useState('')
   const [connected, setConnected] = useState(navigator.onLine)
+  const [apiUnavailable, setApiUnavailable] = useState(false)
   const [expired, setExpired] = useState(false)
   const syncInFlight = useRef(false)
   const [pending, setPending] = useState('Carregando…')
@@ -267,9 +387,13 @@ function AssessmentApp({
     setError('')
     try {
       await work()
+      setApiUnavailable(false)
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'Ocorreu um erro. Tente novamente.'
       setError(message)
+      if (unavailable(failure) || (failure instanceof HttpError && failure.status >= 500)) {
+        setApiUnavailable(true)
+      }
       if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(message)
       onFailure?.()
     } finally {
@@ -344,9 +468,13 @@ function AssessmentApp({
         await adoptServer(await request<Assessment>(path))
         setExpired(false)
       }
+      setApiUnavailable(false)
     } catch (failure) {
       const rejected = failure instanceof HttpError && [404, 409, 422].includes(failure.status)
       if (rejected) setConflict(true)
+      else if (unavailable(failure) || (failure instanceof HttpError && failure.status >= 500)) {
+        setApiUnavailable(true)
+      }
       setSyncError(failure instanceof Error ? failure.message : 'As respostas locais aguardam sincronização.')
       if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(failure.message)
     } finally {
@@ -597,10 +725,32 @@ function AssessmentApp({
     student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
   )
 
+  const serverUnavailable = apiUnavailable || saveFailed || Boolean(syncError && !conflict)
+  const connectionState = resolveConnectionState({
+    online: connected,
+    serverUnavailable,
+    syncing,
+    offlineDraft: Boolean(prepared) && !expired,
+  })
+  const retryConnection = assessment
+    ? () => {
+        if (prepared && (remaining > 0 || syncError)) {
+          void synchronize(true)
+        } else {
+          void run('Recarregando avaliação…', async () => {
+            await adoptServer(await request<Assessment>(assessmentPath(assessment.station.id, assessment.student.id)))
+            setSaveFailed(false)
+          })
+        }
+      }
+    : loadDashboard
+
   const navigation: ExaminerNavigation = {
     section,
     connected,
     offlineDraft: Boolean(prepared) && !expired,
+    connectionState,
+    onRetryConnection: retryConnection,
     onNavigate: station || assessment ? undefined : next => {
       setSection(next)
       setError('')
@@ -901,6 +1051,8 @@ function AssessmentApp({
             busy={busy}
             locked={busy || finalized || confirming || closed || conflict || expired || (!connected && !prepared)}
             connected={connected}
+            connectionState={connectionState}
+            onRetryConnection={retryConnection}
             finalized={finalized}
             closed={closed}
             saving={busy || syncing}
@@ -1160,7 +1312,13 @@ function AuthenticatedApp() {
           setCoordinate(!coordinate)
         }
       : undefined
-  const header = (sectionBusy = false, navigation?: ExaminerNavigation, sectionNavigation?: ReactNode) => (
+  const header = (
+    sectionBusy = false,
+    navigation?: ExaminerNavigation,
+    sectionNavigation?: ReactNode,
+    connection?: HeaderConnection,
+    settings?: HeaderSettings,
+  ) => (
     <Header
       institution={institution?.name}
       accountEmail={currentAccountEmail()}
@@ -1171,6 +1329,8 @@ function AuthenticatedApp() {
       busy={pending || sectionBusy}
       navigation={navigation}
       sectionNavigation={sectionNavigation}
+      connection={connection}
+      settings={settings}
     />
   )
 
@@ -1189,7 +1349,7 @@ function AuthenticatedApp() {
           <Management
             key={institution.id}
             tenant={institution.id}
-            header={(busy, sections) => header(busy, undefined, sections)}
+            header={(busy, sections, connection, settings) => header(busy, undefined, sections, connection, settings)}
             onSessionEnded={closeSession}
           />
         ) : (

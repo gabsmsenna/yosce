@@ -70,6 +70,60 @@ it('calcula a média apenas com avaliações próprias e finalizadas, incluindo 
   const { user, onReview } = renderDashboard('reports', [result, draft])
   expect(screen.getAllByText('0 / 10')).toHaveLength(2)
   expect(screen.queryByRole('button', { name: /Belo Dias/ })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /Ana Souza/ }))
+  const rowButton = screen.getByRole('button', { name: /Ana Souza/ })
+  expect(rowButton).toHaveClass('grid')
+  const scoreBadge = within(rowButton).getByText('0 / 10')
+  expect(scoreBadge).toHaveClass('bg-secondary')
+  expect(scoreBadge).not.toHaveClass('bg-emerald-50')
+  await user.click(rowButton)
   expect(onReview).toHaveBeenCalledWith(result.station, ana.student)
+})
+
+it('posiciona o título da estação no topo do cartão e mantém estações indisponíveis abaixo das concluídas', () => {
+  const finished = { ...ana, finalizedAt, ownScore: 8 }
+  const unavailable = station(1, 'Estação encerrada', 'CLOSED', [belo])
+  const completed = station(2, 'Estação concluída', 'OPEN', [finished])
+  const active = station(3, 'Estação ativa', 'OPEN', [ana])
+  renderDashboard('stations', [unavailable, completed, active])
+
+  const articles = screen.getAllByRole('article')
+  expect(articles.map(card => within(card).getByRole('heading', { level: 2 }).textContent)).toEqual([
+    'Estação ativa',
+    'Estação concluída',
+    'Estação encerrada',
+  ])
+
+  const activeCard = articles[0]
+  const heading = within(activeCard).getByRole('heading', { level: 2, name: 'Estação ativa' })
+  const version = within(activeCard).getByText('Checklist v1')
+  expect(heading.compareDocumentPosition(version) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  expect(within(articles[2]).getByText(/Prova encerrada — nenhuma avaliação finalizada para consulta/i)).toBeVisible()
+})
+
+it('personaliza o estado vazio por filtro e oferece retorno rápido para todas as estações', async () => {
+  const open = station(1, 'Triagem', 'OPEN', [ana])
+  const { user } = renderDashboard('stations', [open])
+
+  await user.click(screen.getByRole('button', { name: /Concluídas/ }))
+  expect(screen.getByText(/Nenhuma estação em "Concluídas" no momento/i)).toBeVisible()
+  expect(screen.getByRole('group', { name: 'Filtrar estações' })).toHaveClass('overflow-x-auto', 'flex-nowrap')
+  await user.click(screen.getByRole('button', { name: 'Ver todas as estações' }))
+  expect(screen.getByRole('heading', { name: 'Triagem' })).toBeVisible()
+})
+
+it('permite buscar estudantes e exibe progresso de avaliações em Turmas e alunos', async () => {
+  const finishedAna = { ...ana, finalizedAt, ownScore: 9 }
+  const { user } = renderDashboard('students', [
+    station(1, 'Triagem', 'OPEN', [finishedAna, belo]),
+    station(2, 'Orientação', 'OPEN', [ana]),
+  ])
+
+  const cohortSection = screen.getByRole('heading', { name: 'Clínica Médica' }).closest('section')!
+  expect(within(cohortSection).getByText('1 de 2 avaliações finalizadas')).toBeVisible()
+
+  const search = screen.getByLabelText('Buscar estudante, matrícula ou turma')
+  await user.type(search, 'Belo')
+  expect(screen.getByText('Belo Dias')).toBeVisible()
+  expect(screen.queryByText('Ana Souza')).not.toBeInTheDocument()
 })

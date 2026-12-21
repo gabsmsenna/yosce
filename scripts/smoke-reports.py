@@ -50,7 +50,7 @@ def main():
         })
         pub, _ = coordinator.request(f"{management}/checklists/{draft['id']}/publication", "PUT")
 
-        exam, _ = coordinator.request(management + "/exams", "POST", {"title": f"Prova Relatorios {tag}"})
+        exam, _ = coordinator.request(management + "/exams", "POST", {"title": f"Prova Relatorios {tag}", "cohortIds": [cohort["id"]]})
         exam_path = f"{management}/exams/{exam['id']}"
         empty_report, _ = coordinator.request(exam_path + "/collective-report")
         assert empty_report["eligibleStudents"] == 0 and empty_report["completionRatePercent"] == 0
@@ -75,7 +75,6 @@ def main():
             "checklistId": pub["publishedVersionId"],
             "weight": 2.5,
             "examinerIds": [1],
-            "cohortIds": [cohort["id"]],
         })
         coordinator.request(exam_path + "/opening", "PUT")
 
@@ -213,7 +212,7 @@ def main():
             delete from assessment_answer where tenant_id = 1 and station_id = {station_id};
             delete from assessment where tenant_id = 1 and station_id = {station_id};
             delete from station_student where tenant_id = 1 and station_id = {station_id};
-            delete from station_cohort where tenant_id = 1 and station_id = {station_id};
+            delete from exam_cohort where tenant_id = 1 and exam_id = {exam_id};
             delete from station_examiner where tenant_id = 1 and station_id = {station_id};
             delete from station where tenant_id = 1 and id = {station_id};
             delete from exam where tenant_id = 1 and id = {exam_id};

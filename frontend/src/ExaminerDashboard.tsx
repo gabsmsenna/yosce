@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowRight, Clock, BarChart3, ChevronRight, ClipboardList, Eye, Play, Search, Users } from 'lucide-react'
 import type { DashboardStation, DashboardStudent, Station } from './api'
+import type { ConnectionState } from './components/ConnectionStatus'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -21,6 +22,8 @@ export type ExaminerNavigation = {
   onNavigate?: (section: ExaminerSection) => void
   connected: boolean
   offlineDraft?: boolean
+  connectionState?: ConnectionState
+  onRetryConnection?: () => void
 }
 
 const filters = ['Todas', 'Em andamento', 'Aguardando início', 'Concluídas', 'Indisponíveis'] as const
@@ -86,15 +89,28 @@ function StationCard({ entry, busy, onSelect }: {
   const { total, done } = progress(entry)
   const current = status(entry)
   const reviewing = current === 'Concluídas' || current === 'Indisponíveis'
+  const names = cohortNames(entry)
+  const unavailableReason = entry.station.status === 'PREPARATION'
+    ? 'Prova em preparação — aguarde a abertura pela coordenação.'
+    : 'Prova encerrada — nenhuma avaliação finalizada para consulta.'
+
   return (
-    <article className={cn('flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-5', current === 'Em andamento' && 'border-brand-accent', reviewing && 'bg-muted')}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">Checklist v{entry.station.version}</span>
+    <article className={cn('flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-5', current === 'Em andamento' && 'border-brand-accent', reviewing && 'bg-muted/70')}>
+      <div className="flex items-start justify-between gap-2.5">
+        <h2 className="min-w-0 text-lg leading-snug font-semibold tracking-tight wrap-anywhere">{entry.station.title}</h2>
         <StationStatus entry={entry} />
       </div>
-      <StationGroup entry={entry} />
-      <h2 className="grow text-lg leading-snug font-semibold tracking-tight wrap-anywhere">{entry.station.title}</h2>
-      <div className="space-y-2 border-t border-border pt-3">
+      <div className="space-y-1.5 text-sm">
+        <div className="flex items-start gap-2 text-foreground/90">
+          <Users aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 wrap-anywhere">
+            <p className="font-medium leading-snug">{names.length ? names.join(' · ') : entry.station.examTitle}</p>
+            {names.length > 0 && <p className="text-xs text-muted-foreground">{entry.station.examTitle}</p>}
+          </div>
+        </div>
+        <p className="text-xs font-medium text-muted-foreground">Checklist v{entry.station.version}</p>
+      </div>
+      <div className="mt-auto space-y-2 border-t border-border pt-3">
         <div className="flex flex-wrap justify-between gap-1 text-sm text-muted-foreground">
           <span>{entry.criteriaCount} {entry.criteriaCount === 1 ? 'critério' : 'critérios'}</span>
           <span className="font-medium text-foreground">{done} de {total} {total === 1 ? 'estudante avaliado' : 'estudantes avaliados'}</span>
@@ -105,7 +121,7 @@ function StationCard({ entry, busy, onSelect }: {
           className="h-1.5 [&>div]:bg-station-action"
         />
       </div>
-      {(!reviewing || done > 0) && (
+      {(!reviewing || done > 0) ? (
         <Button
           disabled={busy}
           onClick={onSelect}
@@ -115,19 +131,36 @@ function StationCard({ entry, busy, onSelect }: {
           {reviewing ? <Eye /> : current === 'Em andamento' ? <ArrowRight /> : <Play />}
           {reviewing ? 'Revisar avaliações' : current === 'Em andamento' ? 'Continuar avaliação' : 'Iniciar estação'}
         </Button>
+      ) : (
+        <p className="text-xs text-muted-foreground">{unavailableReason}</p>
       )}
     </article>
   )
 }
 
 function Students({ entries }: { entries: DashboardStation[] }) {
-  const groups = new Map<number, { name: string; stations: Set<number>; students: Map<number, DashboardStudent['student']> }>()
+  const [studentQuery, setStudentQuery] = useState('')
+  const groups = new Map<number, {
+    name: string
+    stations: Set<number>
+    students: Map<number, DashboardStudent['student']>
+    totalAssessments: number
+    finalizedAssessments: number
+  }>()
   for (const entry of entries) {
-    for (const { student, cohorts } of entry.students) {
+    for (const { student, cohorts, finalizedAt } of entry.students) {
       for (const cohort of cohorts.length ? cohorts : [{ id: 0, name: 'Estudantes sem turma vinculada' }]) {
-        const group = groups.get(cohort.id) ?? { name: cohort.name, stations: new Set(), students: new Map() }
+        const group = groups.get(cohort.id) ?? {
+          name: cohort.name,
+          stations: new Set(),
+          students: new Map(),
+          totalAssessments: 0,
+          finalizedAssessments: 0,
+        }
         group.stations.add(entry.station.id)
         group.students.set(student.id, student)
+        group.totalAssessments += 1
+        if (finalizedAt) group.finalizedAssessments += 1
         groups.set(cohort.id, group)
       }
     }
@@ -136,26 +169,76 @@ function Students({ entries }: { entries: DashboardStation[] }) {
   const names = new Intl.Collator('pt-BR')
   if (!groups.size) return <p className="text-sm text-muted-foreground">Nenhum estudante vinculado às estações atribuídas.</p>
 
+  const normalizedQuery = searchable(studentQuery.trim())
+  const filteredGroups = [...groups]
+    .sort(([, a], [, b]) => names.compare(a.name, b.name))
+    .map(([id, group]) => {
+      const sortedStudents = [...group.students.values()].sort((a, b) => names.compare(a.name, b.name))
+      if (!normalizedQuery) return { id, group, students: sortedStudents }
+      const cohortMatches = searchable(group.name).includes(normalizedQuery)
+      const matchedStudents = cohortMatches
+        ? sortedStudents
+        : sortedStudents.filter(
+            student => searchable(student.name).includes(normalizedQuery) || searchable(student.registration).includes(normalizedQuery),
+          )
+      return { id, group, students: matchedStudents }
+    })
+    .filter(item => item.students.length > 0)
+
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {[...groups].sort(([, a], [, b]) => names.compare(a.name, b.name)).map(([id, group]) => (
-        <section key={id} className="rounded-xl border bg-card p-5">
-          <h2 className="text-lg font-semibold tracking-tight wrap-anywhere">{group.name}</h2>
-          <p className="mb-3 text-sm text-muted-foreground">
-            {group.stations.size} {group.stations.size === 1 ? 'estação atribuída' : 'estações atribuídas'} · {group.students.size} {group.students.size === 1 ? 'estudante' : 'estudantes'}
-          </p>
-          {group.students.size ? (
-            <ul className="divide-y border-t text-sm">
-              {[...group.students.values()].sort((a, b) => names.compare(a.name, b.name)).map(student => (
-                <li key={student.id} className="flex flex-wrap justify-between gap-x-4 px-0 py-2.5">
-                  <span className="font-medium wrap-anywhere">{student.name}</span>
-                  <span className="text-muted-foreground wrap-anywhere">{student.registration}</span>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-sm text-muted-foreground">Nenhum estudante vinculado.</p>}
-        </section>
-      ))}
+    <div className="space-y-4">
+      <div className="relative max-w-md">
+        <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          type="search"
+          aria-label="Buscar estudante, matrícula ou turma"
+          placeholder="Buscar estudante, matrícula ou turma…"
+          value={studentQuery}
+          onChange={event => setStudentQuery(event.target.value)}
+          className="h-12 bg-card pl-10"
+        />
+      </div>
+
+      {filteredGroups.length === 0 ? (
+        <div className="space-y-3 rounded-xl border bg-card p-5" role="status">
+          <p className="text-sm text-muted-foreground">Nenhum estudante ou turma corresponde à busca.</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setStudentQuery('')}>
+            Limpar busca
+          </Button>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {filteredGroups.map(({ id, group, students }) => (
+            <section key={id} className="rounded-xl border bg-card p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h2 className="text-lg font-semibold tracking-tight wrap-anywhere">{group.name}</h2>
+                <Badge variant="secondary" className="tabular-nums">
+                  {group.finalizedAssessments} de {group.totalAssessments}{' '}
+                  {group.totalAssessments === 1 ? 'avaliação finalizada' : 'avaliações finalizadas'}
+                </Badge>
+              </div>
+              <p className="mt-1 mb-3 text-sm text-muted-foreground">
+                {group.stations.size} {group.stations.size === 1 ? 'estação atribuída' : 'estações atribuídas'} · {group.students.size} {group.students.size === 1 ? 'estudante' : 'estudantes'}
+              </p>
+              <Progress
+                aria-label={`Progresso de avaliações em ${group.name}`}
+                value={group.totalAssessments ? (group.finalizedAssessments / group.totalAssessments) * 100 : 0}
+                className="mb-3 h-1.5 [&>div]:bg-station-action"
+              />
+              {students.length ? (
+                <ul className="divide-y border-t text-sm">
+                  {students.map(student => (
+                    <li key={student.id} className="flex flex-wrap justify-between gap-x-4 px-0 py-2.5">
+                      <span className="font-medium wrap-anywhere">{student.name}</span>
+                      <span className="text-muted-foreground wrap-anywhere">{student.registration}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted-foreground">Nenhum estudante vinculado.</p>}
+            </section>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -195,7 +278,7 @@ function Reports({ entries, busy, onReview }: {
               <li key={`${item.station.id}:${item.student.id}`}>
                 <button
                   type="button"
-                  className="flex min-h-12 w-full items-center justify-between gap-3 px-5 py-3 text-left hover:bg-muted focus-visible:-outline-offset-2"
+                  className="grid min-h-12 w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-muted focus-visible:-outline-offset-2"
                   disabled={busy}
                   onClick={() => onReview(item.station, item.student)}
                 >
@@ -203,7 +286,9 @@ function Reports({ entries, busy, onReview }: {
                     <span className="block text-sm font-medium wrap-anywhere">{item.student.name} · {item.station.title}</span>
                     <span className="block text-xs text-muted-foreground">{item.station.examTitle} · {date.format(new Date(item.at))}</span>
                   </span>
-                  <Badge variant="success">{number.format(item.score)} / 10</Badge>
+                  <Badge variant="secondary" className="min-w-[5.25rem] justify-center tabular-nums">
+                    {number.format(item.score)} / 10
+                  </Badge>
                   <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                 </button>
               </li>
@@ -234,8 +319,12 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
   )
   const activeFilter = filter === 'Indisponíveis' && !entries?.some(entry => status(entry) === filter) ? 'Todas' : filter
   const visible = filtered?.filter(entry => activeFilter === 'Todas' || status(entry) === activeFilter) ?? []
-  const available = visible.filter(entry => status(entry) !== 'Concluídas')
+  const available = visible.filter(entry => {
+    const current = status(entry)
+    return current === 'Em andamento' || current === 'Aguardando início'
+  })
   const completed = visible.filter(entry => status(entry) === 'Concluídas')
+  const unavailable = visible.filter(entry => status(entry) === 'Indisponíveis')
   const attention = entries?.filter(entry => entry.station.status === 'OPEN' && entry.students.some(item => !item.finalizedAt)).length ?? 0
   const reviewing = selected && (status(selected) === 'Concluídas' || status(selected) === 'Indisponíveis')
 
@@ -271,12 +360,16 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
               <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input type="search" aria-label="Buscar estação, turma ou prova" placeholder="Buscar estação, turma ou prova…" value={query} onChange={event => setQuery(event.target.value)} className="h-12 bg-card pl-10" />
             </div>
-            <div className="flex flex-wrap gap-2" aria-label="Filtrar estações" role="group">
+            <div
+              className="-mx-4 flex flex-nowrap gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
+              aria-label="Filtrar estações"
+              role="group"
+            >
               {filters.map(item => {
                 if (item === 'Indisponíveis' && !entries.some(entry => status(entry) === item)) return null
                 const count = item === 'Todas' ? filtered?.length : filtered?.filter(entry => status(entry) === item).length
                 return (
-                  <Button key={item} variant={activeFilter === item ? 'default' : 'outline'} aria-pressed={activeFilter === item} className="min-h-12" onClick={() => setFilter(item)}>
+                  <Button key={item} variant={activeFilter === item ? 'default' : 'outline'} aria-pressed={activeFilter === item} className="min-h-12 shrink-0" onClick={() => setFilter(item)}>
                     {item} <span className="rounded-md bg-current/10 px-1.5 text-xs tabular-nums">{count}</span>
                   </Button>
                 )
@@ -284,9 +377,31 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
             </div>
           </div>
           {visible.length === 0 && (
-            <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground" role="status">
-              {entries.length ? 'Nenhuma estação corresponde à busca e ao filtro.' : 'Nenhuma estação foi atribuída a você.'}
-            </p>
+            <div className="space-y-3 rounded-xl border bg-card p-5" role="status">
+              <p className="text-sm text-muted-foreground">
+                {!entries.length
+                  ? 'Nenhuma estação foi atribuída a você.'
+                  : search && activeFilter !== 'Todas'
+                    ? `Nenhuma estação em "${activeFilter}" corresponde à busca.`
+                    : search
+                      ? 'Nenhuma estação corresponde à busca.'
+                      : `Nenhuma estação em "${activeFilter}" no momento.`}
+              </p>
+              {entries.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {activeFilter !== 'Todas' && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => setFilter('Todas')}>
+                      Ver todas as estações
+                    </Button>
+                  )}
+                  {search && (
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setQuery('')}>
+                      Limpar busca
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
           {available.length > 0 && (
             <div className="grid gap-4 md:grid-cols-2">
@@ -298,6 +413,14 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
               {activeFilter === 'Todas' && <h2 className="border-t pt-4 text-sm font-semibold text-muted-foreground">Concluídas ({completed.length})</h2>}
               <div className="grid gap-4 md:grid-cols-2">
                 {completed.map(entry => <StationCard key={entry.station.id} entry={entry} busy={busy || !connected} onSelect={() => setSelected(entry)} />)}
+              </div>
+            </section>
+          )}
+          {unavailable.length > 0 && (
+            <section className="space-y-3">
+              {activeFilter === 'Todas' && <h2 className="border-t pt-4 text-sm font-semibold text-muted-foreground">Indisponíveis ({unavailable.length})</h2>}
+              <div className="grid gap-4 md:grid-cols-2">
+                {unavailable.map(entry => <StationCard key={entry.station.id} entry={entry} busy={busy || !connected} onSelect={() => setSelected(entry)} />)}
               </div>
             </section>
           )}

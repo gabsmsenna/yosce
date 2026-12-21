@@ -20,7 +20,7 @@
   }
 
   @media (width < 40rem) {
-    @apply min-h-14 min-w-0 flex-auto flex-col gap-1 px-1 py-1 text-center text-[0.6875rem] wrap-anywhere focus-visible:-outline-offset-2;
+    @apply min-h-14 min-w-0 flex-auto flex-col gap-1 px-1 py-1 text-center text-xs wrap-anywhere focus-visible:-outline-offset-2;
   }
 }
 
@@ -54,13 +54,26 @@
   --brand-accent: #ad583e;
   --brand-light: #ffccb8;
   --station-action: #376357;
+  --chart-1: #23374d;
+  --chart-2: #376357;
+  --chart-3: #ad583e;
+  --chart-4: #965313;
+  --chart-5: #64748b;
   --radius: 0.625rem;
   --dashboard-navigation-clearance: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+html:has([data-checklist-sticky-bar]) {
+  scroll-padding-bottom: 7.5rem;
 }
 
 @media (width < 40rem) {
   html:has(.header-navigation) {
     scroll-padding-bottom: var(--dashboard-navigation-clearance);
+  }
+
+  html:has([data-checklist-sticky-bar]) {
+    scroll-padding-bottom: calc(7.5rem + var(--dashboard-navigation-clearance));
   }
 }
 
@@ -88,6 +101,11 @@
   --color-brand-accent: var(--brand-accent);
   --color-brand-light: var(--brand-light);
   --color-station-action: var(--station-action);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
   --color-ring: var(--ring);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -156,8 +174,4 @@
 
 .login-page {
   background-color: var(--background);
-  background-image:
-    linear-gradient(to bottom, color-mix(in srgb, var(--primary) 3%, transparent) 1px, transparent 1px),
-    linear-gradient(to right, color-mix(in srgb, var(--primary) 3%, transparent) 1px, transparent 1px);
-  background-size: 52px 52px;
 }

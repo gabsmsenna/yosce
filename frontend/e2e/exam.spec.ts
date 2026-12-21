@@ -33,10 +33,10 @@ async function prepareExam(origin: string, { open = false, withPeer = false } = 
       })),
     })
     const published = await write('/checklists/' + draft.id + '/publication', 'PUT')
-    const exam = await write('/exams', 'POST', { title: 'Prova E2E ' + tag })
+    const exam = await write('/exams', 'POST', { title: 'Prova E2E ' + tag, cohortIds: [cohort.id] })
     const station = await write('/exams/' + exam.id + '/stations', 'POST', {
       title: 'Estação E2E ' + tag, checklistId: published.publishedVersionId, weight: 1,
-      examinerIds: [1], cohortIds: [cohort.id],
+      examinerIds: [1],
     })
     if (open) await write('/exams/' + exam.id + '/opening', 'PUT')
     return {
@@ -57,7 +57,6 @@ async function signIn(page: Page, email: string) {
 
 async function openAssessment(page: Page, stationTitle: string, studentName: string) {
   await signIn(page, 'avaliador@example.test')
-  await page.getByRole('button', { name: /Faculdade demonstração/i }).click()
   const station = page.getByRole('article').filter({ has: page.getByRole('heading', { name: stationTitle }) })
   await station.getByRole('button', { name: /Iniciar estação|Continuar avaliação/ }).click()
   await page.getByRole('dialog', { name: stationTitle }).getByRole('button', { name: 'Abrir tela de avaliação' }).click()

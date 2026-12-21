@@ -409,12 +409,10 @@ export function ChecklistEditor({
 
     return (
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">Checklists</h2>
-            <p className="text-sm text-muted-foreground">
-              Consulte rascunhos em edição e versões publicadas disponíveis para as estações de prova.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-semibold text-foreground">Checklists da instituição</h2>
+            <Badge variant="secondary">{allItems.length}</Badge>
           </div>
           <Button type="button" disabled={pending} onClick={() => openEditor()}>
             <Plus />
@@ -480,7 +478,7 @@ export function ChecklistEditor({
                     <span>{option.label}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 text-[11px] font-semibold',
+                        'rounded-full px-1.5 py-0.5 text-xs font-semibold',
                         active ? 'bg-accent text-accent-foreground' : 'bg-background/70 text-muted-foreground',
                       )}
                     >
@@ -562,7 +560,7 @@ export function ChecklistEditor({
                             : ''}
                         </>
                       ) : (
-                        'Disponível para vinculação em estações'
+                        'Versão publicada · disponível para vinculação em estações'
                       )}
                     </div>
                   </div>
@@ -574,6 +572,7 @@ export function ChecklistEditor({
                         variant="outline"
                         size="sm"
                         disabled={pending}
+                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                         onClick={() => openEditor(item.draft)}
                       >
                         <Pencil className="size-3.5" />
@@ -582,15 +581,18 @@ export function ChecklistEditor({
                     ) : item.draft ? (
                       <Button
                         type="button"
-                        variant="ghost"
+                        variant="outline"
                         size="sm"
                         disabled={pending}
+                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
                         onClick={() => openEditor(item.draft)}
                       >
                         <Eye className="size-3.5" />
                         Visualizar
                       </Button>
-                    ) : null}
+                    ) : (
+                      <Badge variant="secondary">Somente vínculo</Badge>
+                    )}
                   </div>
                 </li>
               ))}
@@ -959,7 +961,7 @@ export function ChecklistEditor({
                     })}
 
                     {!isPublished && (
-                      <div>
+                      <div className="pt-1 pb-2">
                         <Button
                           type="button"
                           variant="outline"
@@ -979,7 +981,10 @@ export function ChecklistEditor({
         </Card>
 
         {!isPublished && (
-          <div className="sticky bottom-3 z-20 rounded-xl border border-accent-border bg-card px-4 py-3 sm:px-5">
+          <div
+            data-checklist-sticky-bar=""
+            className="sticky bottom-[var(--dashboard-navigation-clearance)] z-10 mt-6 rounded-xl border border-accent-border bg-card/95 px-4 py-3 shadow-md backdrop-blur-xs sm:bottom-4 sm:px-5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <span className="font-medium text-foreground">
@@ -1005,7 +1010,6 @@ export function ChecklistEditor({
                   type="button"
                   disabled={pending}
                   onClick={requestPublish}
-                  className="bg-station-action text-white hover:bg-station-action/90 active:bg-station-action/85"
                 >
                   <Send />
                   Publicar checklist
@@ -1019,6 +1023,7 @@ export function ChecklistEditor({
       {confirmingPublish && (
         <ConfirmDialog
           title="Publicar checklist"
+          dismissible={!pending}
           onClose={() => {
             if (!pending) setConfirmingPublish(false)
           }}
@@ -1030,7 +1035,6 @@ export function ChecklistEditor({
               <Button
                 disabled={pending}
                 onClick={confirmPublish}
-                className="bg-station-action text-white hover:bg-station-action/90 active:bg-station-action/85"
               >
                 <Send />
                 Confirmar publicação

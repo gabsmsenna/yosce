@@ -5,6 +5,7 @@ import lightLogo from './assets/yosce-light.webp'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { Checkbox } from './components/ui/checkbox'
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 
@@ -60,7 +61,7 @@ export function Login({ pending, error, onLogin }: {
               <Label htmlFor="login-password">Senha</Label>
               <button
                 type="button" aria-haspopup="dialog" onClick={() => setShowHelp(true)}
-                className="min-h-6 rounded-sm text-sm font-medium text-primary hover:underline underline-offset-4"
+                className="inline-flex min-h-10 items-center rounded-sm px-1 text-sm font-medium text-primary hover:underline underline-offset-4 [@media(pointer:coarse)]:min-h-11"
               >
                 Esqueci minha senha
               </button>
@@ -83,11 +84,11 @@ export function Login({ pending, error, onLogin }: {
             </div>
           </div>
 
-          <label className="flex min-h-8 items-center gap-2.5 text-sm text-muted-foreground">
-            <input
-              type="checkbox" checked={keepSignedIn} disabled={pending}
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-muted-foreground">
+            <Checkbox
+              checked={keepSignedIn}
+              disabled={pending}
               onChange={event => setKeepSignedIn(event.target.checked)}
-              className="size-[1.125rem] shrink-0 accent-primary"
             />
             Manter conectado neste aparelho durante a prova
           </label>

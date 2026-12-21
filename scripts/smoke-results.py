@@ -59,15 +59,15 @@ def main():
         draft_b, pub_b = publish_checklist(f"Checklist B {tag}", 10, 8)
 
         # 3. Create exam with 2 stations (weights 2 and 1) and open it
-        exam, _ = coordinator.request(management + "/exams", "POST", {"title": f"Prova {tag}"})
+        exam, _ = coordinator.request(management + "/exams", "POST", {"title": f"Prova {tag}", "cohortIds": [cohort["id"]]})
         exam_path = f"{management}/exams/{exam['id']}"
         station_a, _ = coordinator.request(exam_path + "/stations", "POST", {
             "title": "Estação A", "checklistId": pub_a["publishedVersionId"],
-            "weight": 2, "examinerIds": [1], "cohortIds": [cohort["id"]],
+            "weight": 2, "examinerIds": [1],
         })
         station_b, _ = coordinator.request(exam_path + "/stations", "POST", {
             "title": "Estação B", "checklistId": pub_b["publishedVersionId"],
-            "weight": 1, "examinerIds": [1], "cohortIds": [cohort["id"]],
+            "weight": 1, "examinerIds": [1],
         })
 
         # Cannot close or publish while in PREPARATION
@@ -289,7 +289,7 @@ def main():
             delete from assessment_answer where tenant_id = 1 and station_id in ({station_sql});
             delete from assessment where tenant_id = 1 and station_id in ({station_sql});
             delete from station_student where tenant_id = 1 and station_id in ({station_sql});
-            delete from station_cohort where tenant_id = 1 and station_id in ({station_sql});
+            delete from exam_cohort where tenant_id = 1 and exam_id = {exam_id};
             delete from station_examiner where tenant_id = 1 and station_id in ({station_sql});
             delete from station where tenant_id = 1 and id in ({station_sql});
             delete from exam where tenant_id = 1 and id = {exam_id};

@@ -109,7 +109,7 @@ paths:
         '404':
           description: Instituição ou turma indisponível
         '409':
-          description: Turma já vinculada a estação
+          description: Turma já vinculada a uma prova
   /institutions/{tenant}/management/cohorts/{id}/students:
     parameters:
     - $ref: '#/components/parameters/Tenant'
@@ -926,7 +926,7 @@ paths:
     parameters:
     - $ref: '#/components/parameters/Tenant'
     post:
-      summary: Criar prova em preparação
+      summary: Criar prova em preparação com turmas elegíveis
       description: Disponível para coordenadores com vínculo ativo na instituição.
       security:
       - bearer: []
@@ -936,7 +936,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ManagedExam'
+                $ref: '#/components/schemas/ConfiguredExam'
         '401':
           description: Sessão inválida ou expirada
         '404':
@@ -967,8 +967,8 @@ paths:
         type: integer
         minimum: 1
     post:
-      summary: Adicionar estação com vínculos e checklist fixado
-      description: Disponível para coordenadores com vínculo ativo na instituição.
+      summary: Adicionar estação com avaliadores e checklist fixado
+      description: A estação herda a lista de estudantes elegíveis da prova. Disponível para coordenadores com vínculo ativo na instituição.
       security:
       - bearer: []
       responses:
@@ -1024,7 +1024,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ManagedExam'
+                $ref: '#/components/schemas/ConfiguredExam'
         '401':
           description: Sessão inválida ou expirada
         '404':
@@ -1428,6 +1428,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReportPolicy'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição indisponível
+  /institutions/{tenant}/management/dashboard:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    get:
+      summary: Consultar painel consolidado multi-prova da coordenação (sem rascunhos nas médias)
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Resumo agregado de provas, taxas de conclusão, distribuição global e reconciliação
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoordinatorDashboard'
         '401':
           description: Sessão inválida ou expirada
         '404':
@@ -1869,6 +1887,46 @@ components:
         registration: { type: string }
         code: { type: string }
         exams: { type: array, items: { type: object } }
+    ExamDashboardSummary:
+      type: object
+      required: [examId, title, status, stationCount, eligibleStudents, completeStudents, incompleteStudents, absentStudents, completionRatePercent, expectedAssessments, finalizedAssessments, draftAssessments, pendingAssessments, absentAssessments, cancelledAssessments]
+      properties:
+        examId: { type: integer }
+        title: { type: string }
+        status: { type: string, enum: [PREPARATION, OPEN, CLOSED, PUBLISHED] }
+        stationCount: { type: integer }
+        eligibleStudents: { type: integer }
+        completeStudents: { type: integer }
+        incompleteStudents: { type: integer }
+        absentStudents: { type: integer }
+        completionRatePercent: { type: number }
+        averageFinalScore: { type: number, nullable: true }
+        minFinalScore: { type: number, nullable: true }
+        maxFinalScore: { type: number, nullable: true }
+        expectedAssessments: { type: integer }
+        finalizedAssessments: { type: integer }
+        draftAssessments: { type: integer }
+        pendingAssessments: { type: integer }
+        absentAssessments: { type: integer }
+        cancelledAssessments: { type: integer }
+    CoordinatorDashboard:
+      type: object
+      required: [totalExams, preparationExams, openExams, closedExams, publishedExams, totalCompleteStudents, totalEligibleEntries, overallCompletionRatePercent, overallDistribution, exams]
+      properties:
+        totalExams: { type: integer }
+        preparationExams: { type: integer }
+        openExams: { type: integer }
+        closedExams: { type: integer }
+        publishedExams: { type: integer }
+        totalCompleteStudents: { type: integer }
+        totalEligibleEntries: { type: integer }
+        overallCompletionRatePercent: { type: number }
+        overallAverageScore: { type: number, nullable: true }
+        overallDistribution: { type: array, items: { type: object } }
+        exams:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExamDashboardSummary'
     Answer:
       type: object
       required:
@@ -2127,11 +2185,19 @@ components:
       type: object
       required:
       - title
+      - cohortIds
       properties:
         title:
           type: string
           minLength: 1
           maxLength: 150
+        cohortIds:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+          minItems: 1
+          maxItems: 500
     ManagedExam:
       type: object
       required:
@@ -2152,6 +2218,23 @@ components:
           - OPEN
           - CLOSED
           - PUBLISHED
+    ConfiguredExam:
+      allOf:
+      - $ref: '#/components/schemas/ManagedExam'
+      - type: object
+        required:
+        - cohortIds
+        - studentCount
+        properties:
+          cohortIds:
+            type: array
+            items:
+              type: integer
+              minimum: 1
+          studentCount:
+            type: integer
+            minimum: 0
+            description: Estudantes distintos das turmas em preparação ou da lista congelada após a abertura.
     StationInput:
       type: object
       required:
@@ -2159,7 +2242,6 @@ components:
       - checklistId
       - weight
       - examinerIds
-      - cohortIds
       properties:
         title:
           type: string
@@ -2180,13 +2262,6 @@ components:
             minimum: 1
           minItems: 1
           maxItems: 500
-        cohortIds:
-          type: array
-          items:
-            type: integer
-            minimum: 1
-          minItems: 1
-          maxItems: 500
     ManagedStation:
       type: object
       required:
@@ -2197,7 +2272,6 @@ components:
       - weight
       - examinerCount
       - studentCount
-      - cohortIds
       properties:
         id:
           type: integer
@@ -2221,11 +2295,6 @@ components:
           type: integer
         studentCount:
           type: integer
-        cohortIds:
-          type: array
-          items:
-            type: integer
-            minimum: 1
     ManagementOverview:
       type: object
       required:
@@ -2255,7 +2324,7 @@ components:
         exams:
           type: array
           items:
-            $ref: '#/components/schemas/ManagedExam'
+            $ref: '#/components/schemas/ConfiguredExam'
         stations:
           type: array
           items:

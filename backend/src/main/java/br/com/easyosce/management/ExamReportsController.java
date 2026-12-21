@@ -34,6 +34,11 @@ class ExamReportsController {
         return access.coordinate(jwt, tenant, actor -> reports.updatePolicy(tenant, input, actor));
     }
 
+    @GetMapping("/dashboard")
+    ExamReportsService.CoordinatorDashboard dashboard(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant) {
+        return access.coordinate(jwt, tenant, () -> reports.coordinatorDashboard(tenant));
+    }
+
     @GetMapping("/exams/{examId}/collective-report")
     ExamReportsService.CollectiveReport collectiveReport(@AuthenticationPrincipal Jwt jwt,
                                                          @PathVariable long tenant, @PathVariable long examId) {

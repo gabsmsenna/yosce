@@ -37,6 +37,22 @@ class ExamReportsService {
     record ReportPolicyInput(boolean showCriteria, boolean showWeights, boolean showObservations) {}
 
     record DistributionBucket(String label, int count) {}
+    record ExamDashboardSummary(long examId, String title, String status, int stationCount,
+                                int eligibleStudents, int completeStudents, int incompleteStudents,
+                                int absentStudents, BigDecimal completionRatePercent,
+                                BigDecimal averageFinalScore, BigDecimal minFinalScore, BigDecimal maxFinalScore,
+                                int expectedAssessments, int finalizedAssessments, int draftAssessments,
+                                int pendingAssessments, int absentAssessments, int cancelledAssessments) {}
+    record CoordinatorDashboard(int totalExams, int preparationExams, int openExams, int closedExams,
+                                int publishedExams, int totalCompleteStudents, int totalEligibleEntries,
+                                BigDecimal overallCompletionRatePercent, BigDecimal overallAverageScore,
+                                List<DistributionBucket> overallDistribution,
+                                List<ExamDashboardSummary> exams) {}
+    record DashboardExamRow(long id, String title, String status) {}
+    record DashboardStationRow(long id, long examId, BigDecimal weight) {}
+    record DashboardPairRow(long examId, long stationId, long studentId) {}
+    record DashboardAssessmentRow(long examId, long stationId, long studentId, boolean finalized, BigDecimal score) {}
+    record DashboardOccurrenceRow(long examId, long stationId, long studentId, String kind) {}
     record CriterionPerformance(int position, String label, int denominator, BigDecimal averagePoints,
                                 BigDecimal maxPoints, BigDecimal averagePercent) {}
     record StationPerformance(long stationId, String title, BigDecimal weight, int expectedCount,
@@ -383,6 +399,187 @@ class ExamReportsService {
             "showObservations", policy.showObservations()
         ));
         return pdf.toBytes();
+    }
+
+    CoordinatorDashboard coordinatorDashboard(long tenant) {
+        List<DashboardExamRow> exams = db.sql("""
+            select id, title, status from exam where tenant_id = ? order by id desc
+            """).param(tenant).query(DashboardExamRow.class).list();
+        List<DashboardStationRow> stations = db.sql("""
+            select id, exam_id, weight from station where tenant_id = ? order by id
+            """).param(tenant).query(DashboardStationRow.class).list();
+        List<DashboardPairRow> eligibilities = db.sql("""
+            select s.exam_id, ss.station_id, ss.student_id
+            from station_student ss
+            join station s on (s.tenant_id, s.id) = (ss.tenant_id, ss.station_id)
+            where ss.tenant_id = ?
+            """).param(tenant).query(DashboardPairRow.class).list();
+        List<DashboardAssessmentRow> assessments = db.sql("""
+            select s.exam_id, a.station_id, a.student_id,
+                   (a.finalized_at is not null) as finalized, a.score
+            from assessment a
+            join station s on (s.tenant_id, s.id) = (a.tenant_id, a.station_id)
+            where a.tenant_id = ?
+            """).param(tenant).query(DashboardAssessmentRow.class).list();
+        List<DashboardOccurrenceRow> occurrences = db.sql("""
+            select s.exam_id, o.station_id, o.student_id, o.kind
+            from station_student_occurrence o
+            join station s on (s.tenant_id, s.id) = (o.tenant_id, o.station_id)
+            where o.tenant_id = ?
+            """).param(tenant).query(DashboardOccurrenceRow.class).list();
+        return buildCoordinatorDashboard(exams, stations, eligibilities, assessments, occurrences);
+    }
+
+    static CoordinatorDashboard buildCoordinatorDashboard(List<DashboardExamRow> exams,
+                                                          List<DashboardStationRow> stations,
+                                                          List<DashboardPairRow> eligibilities,
+                                                          List<DashboardAssessmentRow> assessments,
+                                                          List<DashboardOccurrenceRow> occurrences) {
+        Map<Long, List<DashboardStationRow>> stationsByExam = new HashMap<>();
+        Map<Long, BigDecimal> weightByStation = new HashMap<>();
+        for (var st : stations) {
+            stationsByExam.computeIfAbsent(st.examId(), ignored -> new ArrayList<>()).add(st);
+            weightByStation.put(st.id(), st.weight());
+        }
+
+        Map<Long, Map<Long, List<Long>>> studentStationsByExam = new HashMap<>();
+        for (var pair : eligibilities) {
+            studentStationsByExam
+                .computeIfAbsent(pair.examId(), ignored -> new LinkedHashMap<>())
+                .computeIfAbsent(pair.studentId(), ignored -> new ArrayList<>())
+                .add(pair.stationId());
+        }
+
+        Map<String, DashboardAssessmentRow> assessmentMap = new HashMap<>();
+        for (var a : assessments) {
+            assessmentMap.put(a.stationId() + ":" + a.studentId(), a);
+        }
+
+        Map<String, String> occurrenceMap = new HashMap<>();
+        for (var o : occurrences) {
+            occurrenceMap.put(o.stationId() + ":" + o.studentId(), o.kind());
+        }
+
+        int preparationExams = 0;
+        int openExams = 0;
+        int closedExams = 0;
+        int publishedExams = 0;
+        int totalCompleteStudents = 0;
+        int totalEligibleEntries = 0;
+        List<BigDecimal> allFinalScores = new ArrayList<>();
+        int[] globalBuckets = new int[5];
+
+        List<ExamDashboardSummary> examSummaries = new ArrayList<>();
+        for (var exam : exams) {
+            switch (exam.status()) {
+                case "PREPARATION" -> preparationExams++;
+                case "OPEN" -> openExams++;
+                case "CLOSED" -> closedExams++;
+                case "PUBLISHED" -> publishedExams++;
+                default -> { }
+            }
+
+            int stationCount = stationsByExam.getOrDefault(exam.id(), List.of()).size();
+            Map<Long, List<Long>> studentMap = studentStationsByExam.getOrDefault(exam.id(), Map.of());
+            int eligibleStudents = studentMap.size();
+            int completeStudents = 0;
+            int incompleteStudents = 0;
+            int absentStudents = 0;
+            int expectedAssessments = 0;
+            int finalizedAssessments = 0;
+            int draftAssessments = 0;
+            int pendingAssessments = 0;
+            int absentAssessments = 0;
+            int cancelledAssessments = 0;
+            List<BigDecimal> examFinalScores = new ArrayList<>();
+
+            for (var entry : studentMap.entrySet()) {
+                long studentId = entry.getKey();
+                List<Long> stIds = entry.getValue();
+                boolean allFinalized = true;
+                boolean allAbsentOrCancelled = true;
+                List<ResultCalculator.WeightedStation> weighted = new ArrayList<>();
+
+                for (long stationId : stIds) {
+                    expectedAssessments++;
+                    String key = stationId + ":" + studentId;
+                    DashboardAssessmentRow assessment = assessmentMap.get(key);
+                    String occKind = occurrenceMap.get(key);
+                    if (assessment != null && assessment.finalized()) {
+                        finalizedAssessments++;
+                        allAbsentOrCancelled = false;
+                        weighted.add(new ResultCalculator.WeightedStation(
+                            assessment.score(), weightByStation.getOrDefault(stationId, BigDecimal.ONE)));
+                    } else if (occKind != null) {
+                        allFinalized = false;
+                        if ("ABSENT".equals(occKind)) absentAssessments++;
+                        else cancelledAssessments++;
+                    } else if (assessment != null) {
+                        draftAssessments++;
+                        allFinalized = false;
+                        allAbsentOrCancelled = false;
+                    } else {
+                        pendingAssessments++;
+                        allFinalized = false;
+                        allAbsentOrCancelled = false;
+                    }
+                }
+
+                if (!stIds.isEmpty() && allFinalized) {
+                    completeStudents++;
+                    BigDecimal finalScore = ResultCalculator.weightedFinalScore(weighted);
+                    if (finalScore != null) {
+                        examFinalScores.add(finalScore);
+                        allFinalScores.add(finalScore);
+                        globalBuckets[scoreBucketIndex(finalScore)]++;
+                    }
+                } else if (!stIds.isEmpty() && allAbsentOrCancelled) {
+                    absentStudents++;
+                } else {
+                    incompleteStudents++;
+                }
+            }
+
+            totalEligibleEntries += eligibleStudents;
+            totalCompleteStudents += completeStudents;
+            BigDecimal completionRate = percentage(completeStudents, eligibleStudents);
+
+            examSummaries.add(new ExamDashboardSummary(
+                exam.id(), exam.title(), exam.status(), stationCount,
+                eligibleStudents, completeStudents, incompleteStudents, absentStudents,
+                completionRate, average(examFinalScores), min(examFinalScores), max(examFinalScores),
+                expectedAssessments, finalizedAssessments, draftAssessments, pendingAssessments,
+                absentAssessments, cancelledAssessments
+            ));
+        }
+
+        List<DistributionBucket> overallDistribution = List.of(
+            new DistributionBucket("0,00 – 2,99", globalBuckets[0]),
+            new DistributionBucket("3,00 – 4,99", globalBuckets[1]),
+            new DistributionBucket("5,00 – 6,99", globalBuckets[2]),
+            new DistributionBucket("7,00 – 8,99", globalBuckets[3]),
+            new DistributionBucket("9,00 – 10,00", globalBuckets[4])
+        );
+
+        return new CoordinatorDashboard(
+            exams.size(), preparationExams, openExams, closedExams, publishedExams,
+            totalCompleteStudents, totalEligibleEntries,
+            percentage(totalCompleteStudents, totalEligibleEntries),
+            average(allFinalScores), overallDistribution, examSummaries
+        );
+    }
+
+    private static int scoreBucketIndex(BigDecimal score) {
+        if (score.compareTo(new BigDecimal("3.00")) < 0) return 0;
+        if (score.compareTo(new BigDecimal("5.00")) < 0) return 1;
+        if (score.compareTo(new BigDecimal("7.00")) < 0) return 2;
+        if (score.compareTo(new BigDecimal("9.00")) < 0) return 3;
+        return 4;
+    }
+
+    private static BigDecimal percentage(int part, int total) {
+        if (total == 0) return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        return BigDecimal.valueOf(part * 100L).divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP);
     }
 
     private void writeAudit(long tenant, String eventType, UUID actor, Long examId, Long stationId,
