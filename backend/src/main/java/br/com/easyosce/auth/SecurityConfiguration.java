@@ -7,6 +7,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
@@ -22,15 +24,21 @@ class SecurityConfiguration {
 
     @Bean
     @Profile("authenticated")
-    SecurityFilterChain authenticated(HttpSecurity http, JwtDecoder decoder) {
+    SecurityFilterChain authenticated(HttpSecurity http, JwtDecoder decoder, Environment environment) {
         return http.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             // Cookie-based auth endpoints enforce the browser origin and an explicit header in AuthController.
             .csrf(csrf -> csrf.disable()).logout(logout -> logout.disable())
             .requestCache(cache -> cache.disable())
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
-                .requestMatchers("/api/v1/institutions", "/api/v1/institutions/**").authenticated()
-                .anyRequest().denyAll())
+            .authorizeHttpRequests(auth -> {
+                auth.requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll();
+                if (environment.matchesProfiles("preview")) {
+                    auth.requestMatchers(HttpMethod.GET, "/", "/index.html", "/service-worker.js", "/assets/**",
+                        "/favicon.ico", "/favicon.svg").permitAll();
+                }
+                auth.requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                    .requestMatchers("/api/v1/institutions", "/api/v1/institutions/**").authenticated()
+                    .anyRequest().denyAll();
+            })
             .oauth2ResourceServer(resource -> resource.jwt(jwt -> jwt.decoder(decoder)))
             .build();
     }
@@ -73,7 +81,7 @@ class SecurityConfiguration {
     }
 
     @Bean
-    @Profile("authenticated")
+    @Profile({"authenticated", "provision"})
     PasswordEncoder passwordEncoder() {
         return new Argon2PasswordEncoder(16, 32, 1, 19 * 1024, 2);
     }

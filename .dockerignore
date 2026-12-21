@@ -1,0 +1,12 @@
+.git
+.github
+.local
+assets
+docs
+scripts
+backend/target
+frontend/node_modules
+frontend/dist
+frontend/coverage
+frontend/e2e
+*.md

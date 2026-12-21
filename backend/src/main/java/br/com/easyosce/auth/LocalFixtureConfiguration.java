@@ -3,6 +3,7 @@ package br.com.easyosce.auth;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
@@ -12,6 +13,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 @Configuration
 @Profile("authenticated")
+@ConditionalOnProperty(name = "osce.auth.fixtures.enabled", havingValue = "true", matchIfMissing = true)
 class LocalFixtureConfiguration {
     private static final String HORIZON_EVALUATOR = "avaliador.horizonte@example.test";
     private static final String HORIZON_VISITOR = "visitante@example.test";
