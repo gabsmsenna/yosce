@@ -53,7 +53,7 @@ class ExamManagementController {
     }
 
     @PostMapping("/exams")
-    ExamManagement.Exam exam(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+    ExamManagement.ConfiguredExam exam(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                              @RequestBody ExamManagement.ExamInput input) {
         return access.coordinate(jwt, tenant, () -> management.createExam(tenant, input));
     }
@@ -65,7 +65,7 @@ class ExamManagementController {
     }
 
     @PutMapping("/exams/{id}/opening")
-    ExamManagement.Exam open(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant, @PathVariable long id) {
+    ExamManagement.ConfiguredExam open(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant, @PathVariable long id) {
         return access.coordinate(jwt, tenant, actor -> management.open(tenant, id, actor));
     }
 }

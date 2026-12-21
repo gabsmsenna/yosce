@@ -133,7 +133,7 @@ CI pesquisa modelos e versões e arquiva os que não usa mais.
 
 ### RF-17 (P0) — Cadastrar prova
 
-CI cria prova com título, período, turma/participantes, regras de cálculo e status.
+CI cria prova com título, período, turmas elegíveis, regras de cálculo e status.
 
 **Critério de aceitação.** Prova nasce em preparação e não aceita avaliações antes da abertura.
 
@@ -145,7 +145,7 @@ CI cria estações, ordem descritiva, versão publicada do checklist e peso na p
 
 ### RF-19 (P0) — Vincular examinadores e alunos
 
-CI define examinadores autorizados e estudantes elegíveis por prova/estação.
+CI define os examinadores autorizados por estação e as turmas elegíveis por prova. Todas as estações recebem a união dos estudantes das turmas selecionadas, sem duplicatas. A composição acompanha as turmas durante a preparação e fica congelada na abertura.
 
 **Critério de aceitação.** EX só vê estações atribuídas; estudante não elegível não pode ser avaliado.
 

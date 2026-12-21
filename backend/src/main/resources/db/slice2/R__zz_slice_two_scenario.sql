@@ -17,11 +17,6 @@ insert into station_examiner values (2, 2, 2), (2, 2, 3) on conflict do nothing;
 insert into station_student values (2, 2, 101) on conflict do nothing;
 
 insert into cohort (tenant_id, id, name, academic_term, course_period, code, clinical_area, subgroup)
-values (1, 1, 'Turma Demonstração', '2026.2', 6, 'MED-6P-A', 'Clínica Médica', 'Subgrupo A') on conflict do nothing;
-insert into cohort_student (tenant_id, cohort_id, student_id) values (1, 1, 1) on conflict do nothing;
-insert into station_cohort (tenant_id, station_id, cohort_id) values (1, 1, 1) on conflict do nothing;
-
-insert into cohort (tenant_id, id, name, academic_term, course_period, code, clinical_area, subgroup)
 values (2, 2, 'Turma Horizonte', '2026.2', 7, 'MED-7P-A', 'Semiologia', 'Subgrupo A') on conflict do nothing;
 insert into cohort_student (tenant_id, cohort_id, student_id) values (2, 2, 101) on conflict do nothing;
-insert into station_cohort (tenant_id, station_id, cohort_id) values (2, 2, 2) on conflict do nothing;
+insert into exam_cohort (tenant_id, exam_id, cohort_id) values (2, 2, 2) on conflict do nothing;

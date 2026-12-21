@@ -47,46 +47,53 @@ it('recarrega a gestão quando a consulta inicial falha', async () => {
   expect(request.mock.calls.map(([path]) => path)).toEqual([base, base + '/cohorts', base, base + '/cohorts'])
 })
 
-it('mantém o título após falha de criação e só exibe a prova depois de salvar', async () => {
+it('seleciona turmas na criação da prova e mantém a seleção após falha', async () => {
   const title = 'Prova de habilidades práticas'
-  request.mockResolvedValueOnce(overview).mockResolvedValueOnce([])
-    .mockRejectedValueOnce(new HttpError(422, 'Não foi possível salvar a prova.'))
-    .mockResolvedValueOnce({ id: 17, title, status: 'PREPARATION' })
+  const group = { academicTerm: '2026.2', coursePeriod: 6, code: null, clinicalArea: null, subgroup: null, notes: null }
+  request.mockResolvedValueOnce(overview).mockResolvedValueOnce([
+    { ...group, id: 91, name: 'Turma A', studentIds: [1, 2] },
+    { ...group, id: 92, name: 'Turma B', studentIds: [2, 3] },
+    { ...group, id: 93, name: 'Turma vazia', studentIds: [] },
+  ]).mockRejectedValueOnce(new HttpError(422, 'Não foi possível salvar a prova.'))
+    .mockResolvedValueOnce({ id: 17, title, status: 'PREPARATION', cohortIds: [91, 92], studentCount: 3 })
   const { user } = renderManagement()
   expect(await screen.findByLabelText('Matrícula', { exact: true })).toBeEnabled()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
   const create = screen.getByRole('button', { name: 'Criar prova' })
   const input = screen.getByLabelText('Título da prova')
-  await user.click(create)
-  expect(request).toHaveBeenCalledTimes(2)
-
   await user.type(input, title)
+  expect(create).toBeDisabled()
+  expect(screen.getByRole('checkbox', { name: /Turma vazia/ })).toBeDisabled()
+  const turmaA = screen.getByRole('checkbox', { name: /Turma A/ })
+  const turmaB = screen.getByRole('checkbox', { name: /Turma B/ })
+  await user.click(turmaA)
+  await user.click(turmaB)
+  expect(screen.getByText(/3 estudante\(s\) único\(s\)/)).toBeVisible()
+
   await user.click(create)
   expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível salvar a prova.')
   expect(input).toHaveValue(title)
+  expect(turmaA).toBeChecked()
+  expect(turmaB).toBeChecked()
   expect(screen.queryByRole('button', { name: 'Ver prova' })).not.toBeInTheDocument()
 
   await user.click(create)
-  const exam = await screen.findByRole('listitem')
-  expect(within(exam).getByText(title)).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Ver prova' })).toBeVisible()
   expect(input).toHaveValue('')
-  expect(request).toHaveBeenLastCalledWith(base + '/exams', 'POST', { title })
+  expect(turmaA).not.toBeChecked()
+  expect(turmaB).not.toBeChecked()
+  expect(screen.getByText('Turma A, Turma B')).toBeVisible()
+  expect(request).toHaveBeenLastCalledWith(base + '/exams', 'POST', { title, cohortIds: [91, 92] })
   expect(screen.queryByRole('button', { name: 'Abrir prova' })).not.toBeInTheDocument()
 })
 
-it('exige checklist e vínculos e conta estudantes únicos ao configurar a estação', async () => {
-  const exam = { id: 17, title: 'Prova prática', status: 'PREPARATION' }
-  const group = { academicTerm: '2026.2', coursePeriod: 6, code: null, clinicalArea: null, subgroup: null, notes: null }
+it('adiciona uma estação com checklist e avaliador usando as turmas da prova', async () => {
+  const exam = { id: 17, title: 'Prova prática', status: 'PREPARATION', cohortIds: [91], studentCount: 1 }
   request.mockResolvedValueOnce({
     ...overview, exams: [exam], versions: [{ id: 8, title: 'Acolhimento', version: 1 }],
     examiners: [{ id: 4, name: 'Avaliador de teste' }],
-  }).mockResolvedValueOnce([
-    { ...group, id: 91, name: 'Turma A', studentIds: [1, 2] },
-    { ...group, id: 92, name: 'Turma B', studentIds: [2, 3] },
-    { ...group, id: 93, name: 'Turma vazia', studentIds: [] },
-  ]).mockResolvedValueOnce({
-    id: 31, examId: 17, title: 'Triagem', checklistId: 8, weight: 1,
-    examinerCount: 1, studentCount: 3, cohortIds: [91, 92],
+  }).mockResolvedValueOnce([cohort]).mockResolvedValueOnce({
+    id: 31, examId: 17, title: 'Triagem', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 1,
   })
   const { user } = renderManagement()
   expect(await screen.findByLabelText('Matrícula', { exact: true })).toBeEnabled()
@@ -94,27 +101,19 @@ it('exige checklist e vínculos e conta estudantes únicos ao configurar a esta�
   await user.click(screen.getByRole('button', { name: 'Ver prova' }))
   const add = screen.getByRole('button', { name: 'Adicionar estação' })
   expect(add).toBeDisabled()
-  expect(screen.getByRole('checkbox', { name: /Turma vazia/ })).toBeDisabled()
 
   await user.type(screen.getByLabelText('Nome da estação'), 'Triagem')
   const checklist = screen.getByRole('combobox', { name: 'Checklist publicado' })
-  checklist.focus()
-  await user.keyboard('{Enter}')
-  await user.click(await screen.findByRole('option', { name: 'Acolhimento · versão 1' }))
-  await user.click(screen.getByRole('checkbox', { name: 'Avaliador de teste' }))
+  await chooseOption(user, checklist, 'Acolhimento · versão 1')
   expect(add).toBeDisabled()
-  await user.click(screen.getByRole('checkbox', { name: /Turma A/ }))
-  await user.click(screen.getByRole('checkbox', { name: /Turma B/ }))
-  expect(screen.getByText(/3 estudante\(s\) único\(s\)/)).toBeVisible()
-  await user.click(screen.getByRole('checkbox', { name: /Turma B/ }))
-  expect(screen.getByText(/2 estudante\(s\) único\(s\)/)).toBeVisible()
-  await user.click(screen.getByRole('checkbox', { name: /Turma B/ }))
+  await user.click(screen.getByRole('checkbox', { name: 'Avaliador de teste' }))
+  expect(add).toBeEnabled()
   await user.click(add)
 
   expect(await screen.findByText('Triagem')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Abrir prova' })).toBeEnabled()
   expect(request).toHaveBeenLastCalledWith(base + '/exams/17/stations', 'POST', {
-    title: 'Triagem', checklistId: 8, weight: 1, examinerIds: [4], cohortIds: [91, 92],
+    title: 'Triagem', checklistId: 8, weight: 1, examinerIds: [4],
   })
 })
 

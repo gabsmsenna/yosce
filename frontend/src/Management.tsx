@@ -56,7 +56,13 @@ type Student = { id: number; name: string; registration: string; code: string }
 type Examiner = { id: number; name: string }
 type Draft = ChecklistDraft
 type Version = ChecklistVersion
-type Exam = { id: number; title: string; status: 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED' }
+type Exam = {
+  id: number
+  title: string
+  status: 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED'
+  cohortIds: number[]
+  studentCount: number
+}
 type Station = {
   id: number
   examId: number
@@ -65,7 +71,6 @@ type Station = {
   weight: number
   examinerCount: number
   studentCount: number
-  cohortIds: number[]
 }
 type Overview = {
   students: Student[]
@@ -219,26 +224,9 @@ export default function Management({
   }
 
   function upsertCohort(group: ManagedCohort) {
-    setCohorts(current => {
-      const next = [...current.filter(item => item.id !== group.id), group].sort(
-        (a, b) => a.name.localeCompare(b.name, 'pt-BR') || a.id - b.id,
-      )
-      const membersByCohort = new Map(next.map(item => [item.id, item.studentIds]))
-      setData(overview => {
-        if (!overview) return overview
-        const prepExamIds = new Set(overview.exams.filter(exam => exam.status === 'PREPARATION').map(exam => exam.id))
-        const stations = overview.stations.map(station => {
-          if (!prepExamIds.has(station.examId) || !station.cohortIds.includes(group.id)) return station
-          const uniqueStudents = new Set<number>()
-          for (const cid of station.cohortIds) {
-            for (const sid of membersByCohort.get(cid) ?? []) uniqueStudents.add(sid)
-          }
-          return { ...station, studentCount: uniqueStudents.size }
-        })
-        return { ...overview, stations }
-      })
-      return next
-    })
+    setCohorts(current => [...current.filter(item => item.id !== group.id), group].sort(
+      (a, b) => a.name.localeCompare(b.name, 'pt-BR') || a.id - b.id,
+    ))
   }
 
   function removeCohort(cohortId: number) {
@@ -1104,7 +1092,7 @@ function Cohorts({
           <DialogHeader>
             <DialogTitle>{editingCohort ? 'Editar turma' : 'Nova turma'}</DialogTitle>
             <DialogDescription>
-              Informe os dados acadêmicos da turma de Medicina para organização de estações e relatórios OSCE.
+              Informe os dados acadêmicos da turma de Medicina para organização de provas e relatórios OSCE.
             </DialogDescription>
           </DialogHeader>
 
@@ -1698,18 +1686,23 @@ function Exams({
   const exam = data.exams.find(item => item.id === examId)
   const stations = data.stations.filter(item => item.examId === examId)
   const cohortMap = new Map(cohorts.map(group => [group.id, group]))
-  const selectedUniqueStudents = new Set(
-    cohortIds.flatMap(id => cohortMap.get(id)?.studentIds ?? []),
-  ).size
+  const selectedCohortIds = cohortIds.filter(id => (cohortMap.get(id)?.studentIds.length ?? 0) > 0)
+  const selectedUniqueStudents = countStudents(selectedCohortIds)
+  const examStudentCount = exam?.status === 'PREPARATION' ? countStudents(exam.cohortIds) : exam?.studentCount
+
+  function countStudents(ids: number[]) {
+    return new Set(ids.flatMap(id => cohortMap.get(id)?.studentIds ?? [])).size
+  }
 
   function createExam(event: FormEvent) {
     event.preventDefault()
     void perform(
-      () => save<Exam>('/exams', 'POST', { title }),
+      () => save<Exam>('/exams', 'POST', { title, cohortIds: selectedCohortIds }),
       created => {
         updateExam(created)
         selectExam(created.id)
         setTitle('')
+        setCohortIds([])
       },
       'Prova criada em preparação.',
     )
@@ -1721,7 +1714,6 @@ function Exams({
     setVersion('')
     setWeight('1')
     setExaminerIds([])
-    setCohortIds([])
   }
 
   function createStation(event: FormEvent) {
@@ -1733,7 +1725,6 @@ function Exams({
           checklistId: Number(version),
           weight: Number(weight),
           examinerIds,
-          cohortIds,
         }),
       created => {
         addStation(created)
@@ -1749,13 +1740,13 @@ function Exams({
         <CardHeader>
           <CardTitle>Criar prova</CardTitle>
           <CardDescription>
-            Novas provas iniciam em preparação para configuração de estações, avaliadores e turmas.
+            Os estudantes das turmas selecionadas serão elegíveis em todas as estações da prova.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={createExam}>
-            <fieldset disabled={pending} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="flex-1 space-y-2">
+            <fieldset disabled={pending} className="space-y-4">
+              <div className="space-y-2">
                 <Label htmlFor="exam-title">Título da prova</Label>
                 <Input
                   id="exam-title"
@@ -1766,10 +1757,31 @@ function Exams({
                   onChange={e => setTitle(e.target.value)}
                 />
               </div>
-              <Button type="submit">
-                <Plus />
-                Criar prova
-              </Button>
+              <Assignments
+                title="Turmas elegíveis"
+                items={cohorts.map(group => ({
+                  id: group.id,
+                  name: group.code ? `${group.name} (${group.code})` : group.name,
+                  meta: group.studentIds.length
+                    ? `${group.academicTerm} · ${group.coursePeriod}º per. · ${group.studentIds.length} est.`
+                    : `${group.academicTerm} · Sem estudantes`,
+                  disabled: group.studentIds.length === 0,
+                }))}
+                selected={selectedCohortIds}
+                setSelected={setCohortIds}
+                emptyMessage="Cadastre uma turma com estudantes na aba Turmas antes de criar a prova."
+              />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-muted-foreground" aria-live="polite">
+                  {selectedCohortIds.length > 0
+                    ? `${selectedCohortIds.length} turma(s) selecionada(s) · ${selectedUniqueStudents} estudante(s) único(s)`
+                    : 'Selecione uma ou mais turmas com estudantes vinculados.'}
+                </p>
+                <Button type="submit" disabled={!selectedCohortIds.length}>
+                  <Plus />
+                  Criar prova
+                </Button>
+              </div>
             </fieldset>
           </form>
         </CardContent>
@@ -1828,6 +1840,15 @@ function Exams({
               <CardDescription>
                 {stations.length} estação(ões) configurada(s) nesta prova.
               </CardDescription>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {exam.cohortIds.length > 0 && (
+                  <Badge variant="outline">
+                    <BookOpen className="size-3" />
+                    {exam.cohortIds.map(id => cohortMap.get(id)?.name ?? `Turma ${id}`).join(', ')}
+                  </Badge>
+                )}
+                <Badge variant="outline">{examStudentCount} estudante(s) elegível(is)</Badge>
+              </div>
             </div>
             {exam.status === 'PREPARATION' && stations.length > 0 && (
               <Button
@@ -1862,16 +1883,9 @@ function Exams({
                         <Users className="size-3" />
                         {item.examinerCount} avaliador(es)
                       </Badge>
-                      {item.cohortIds.length > 0 && (
-                        <Badge variant="outline">
-                          <BookOpen className="size-3" />
-                          {item.cohortIds
-                            .map(id => cohortMap.get(id)?.name)
-                            .filter(Boolean)
-                            .join(', ') || `${item.cohortIds.length} turma(s)`}
-                        </Badge>
-                      )}
-                      <Badge variant="outline">{item.studentCount} estudante(s)</Badge>
+                      <Badge variant="outline">
+                        {exam.status === 'PREPARATION' ? examStudentCount : item.studentCount} estudante(s)
+                      </Badge>
                       <Badge variant="secondary">Peso {item.weight}</Badge>
                     </div>
                   </li>
@@ -1932,41 +1946,17 @@ function Exams({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                        <Assignments
-                          title="Avaliadores"
-                          items={data.examiners.map(item => ({ id: item.id, name: item.name }))}
-                          selected={examinerIds}
-                          setSelected={setExaminerIds}
-                        />
-                        <Assignments
-                          title="Turmas elegíveis"
-                          items={cohorts.map(group => ({
-                            id: group.id,
-                            name: group.code ? `${group.name} (${group.code})` : group.name,
-                            meta:
-                              group.studentIds.length > 0
-                                ? `${group.academicTerm} · ${group.coursePeriod}º per. · ${group.studentIds.length} ${group.studentIds.length === 1 ? 'est.' : 'est.'}`
-                                : `${group.academicTerm} · Sem estudantes`,
-                            disabled: group.studentIds.length === 0,
-                          }))}
-                          selected={cohortIds}
-                          setSelected={setCohortIds}
-                          emptyMessage="Nenhuma turma cadastrada. Crie uma turma na aba Turmas antes de configurar a estação."
-                        />
-                      </div>
+                      <Assignments
+                        title="Avaliadores"
+                        items={data.examiners.map(item => ({ id: item.id, name: item.name }))}
+                        selected={examinerIds}
+                        setSelected={setExaminerIds}
+                      />
 
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="text-xs text-muted-foreground">
-                          {cohortIds.length > 0
-                            ? `${cohortIds.length} turma(s) selecionada(s) · ${selectedUniqueStudents} estudante(s) único(s) elegível(is) nesta estação.`
-                            : 'Selecione uma ou mais turmas com estudantes vinculados.'}
-                        </p>
-                        <Button type="submit" disabled={!version || !examinerIds.length || !cohortIds.length}>
-                          <Plus />
-                          Adicionar estação
-                        </Button>
-                      </div>
+                      <Button type="submit" disabled={!version || !examinerIds.length}>
+                        <Plus />
+                        Adicionar estação
+                      </Button>
                     </fieldset>
                   </form>
                 </div>
@@ -1980,7 +1970,7 @@ function Exams({
         <ExamResults
           tenant={tenant}
           exam={exam}
-          onExamUpdated={updateExam}
+          onExamUpdated={updated => updateExam({ ...exam, ...updated })}
           onSessionEnded={onSessionEnded}
         />
       )}

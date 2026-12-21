@@ -76,13 +76,13 @@ class CohortManagement {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant, @PathVariable long id) {
         access.coordinate(jwt, tenant, () -> {
-            requireCohort(tenant, id);
+            lockCohort(tenant, id);
             boolean linked = db.sql("""
-                select exists(select 1 from station_cohort where tenant_id = ? and cohort_id = ?)
+                select exists(select 1 from exam_cohort where tenant_id = ? and cohort_id = ?)
                 """).params(tenant, id).query(Boolean.class).single();
             if (linked) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Esta turma já está vinculada a uma estação e não pode ser removida.");
+                    "Esta turma já está vinculada a uma prova e não pode ser removida.");
             }
             db.sql("delete from cohort_student where tenant_id = ? and cohort_id = ?").params(tenant, id).update();
             db.sql("delete from cohort where tenant_id = ? and id = ?").params(tenant, id).update();
@@ -94,7 +94,7 @@ class CohortManagement {
     Cohort addStudents(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                        @PathVariable long id, @RequestBody StudentBatchInput input) {
         return access.coordinate(jwt, tenant, () -> {
-            requireCohort(tenant, id);
+            lockCohort(tenant, id);
             List<Long> raw = input == null ? null : input.studentIds();
             if (raw == null || raw.isEmpty() || raw.stream().anyMatch(Objects::isNull)) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecione pelo menos um estudante.");
@@ -105,12 +105,13 @@ class CohortManagement {
             if (available != students.size()) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Há estudantes indisponíveis nesta instituição.");
             }
+            List<Long> exams = lockPreparationExams(tenant, id);
             db.sql("""
                 insert into cohort_student (tenant_id, cohort_id, student_id)
                 select tenant_id, :cohort, id from student where tenant_id = :tenant and id in (:ids)
                 on conflict do nothing
                 """).param("cohort", id).param("tenant", tenant).param("ids", students).update();
-            syncPreparationStations(tenant, id);
+            syncPreparationStations(tenant, exams);
             return loadCohort(tenant, id);
         });
     }
@@ -119,17 +120,18 @@ class CohortManagement {
     Cohort addStudent(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                       @PathVariable long id, @PathVariable long studentId) {
         return access.coordinate(jwt, tenant, () -> {
-            requireCohort(tenant, id);
+            lockCohort(tenant, id);
             boolean exists = db.sql("select exists(select 1 from student where tenant_id = ? and id = ?)")
                 .params(tenant, studentId).query(Boolean.class).single();
             if (!exists) {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Estudante indisponível.");
             }
+            List<Long> exams = lockPreparationExams(tenant, id);
             db.sql("""
                 insert into cohort_student (tenant_id, cohort_id, student_id)
                 values (?, ?, ?) on conflict do nothing
                 """).params(tenant, id, studentId).update();
-            syncPreparationStations(tenant, id);
+            syncPreparationStations(tenant, exams);
             return loadCohort(tenant, id);
         });
     }
@@ -138,10 +140,11 @@ class CohortManagement {
     Cohort removeStudent(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                          @PathVariable long id, @PathVariable long studentId) {
         return access.coordinate(jwt, tenant, () -> {
-            requireCohort(tenant, id);
+            lockCohort(tenant, id);
+            List<Long> exams = lockPreparationExams(tenant, id);
             db.sql("delete from cohort_student where tenant_id = ? and cohort_id = ? and student_id = ?")
                 .params(tenant, id, studentId).update();
-            syncPreparationStations(tenant, id);
+            syncPreparationStations(tenant, exams);
             return loadCohort(tenant, id);
         });
     }
@@ -189,6 +192,7 @@ class CohortManagement {
         }
 
         if (students != null) {
+            List<Long> exams = id == null ? List.of() : lockPreparationExams(tenant, cohort);
             db.sql("delete from cohort_student where tenant_id = ? and cohort_id = ?").params(tenant, cohort).update();
             if (!students.isEmpty()) {
                 db.sql("""
@@ -196,7 +200,7 @@ class CohortManagement {
                     select tenant_id, :cohort, id from student where tenant_id = :tenant and id in (:ids)
                     """).param("cohort", cohort).param("tenant", tenant).param("ids", students).update();
             }
-            if (id != null) syncPreparationStations(tenant, cohort);
+            syncPreparationStations(tenant, exams);
         }
         return loadCohort(tenant, cohort);
     }
@@ -217,10 +221,10 @@ class CohortManagement {
         return stripped;
     }
 
-    private void requireCohort(long tenant, long id) {
-        boolean exists = db.sql("select exists(select 1 from cohort where tenant_id = ? and id = ?)")
-            .params(tenant, id).query(Boolean.class).single();
-        if (!exists) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Turma indisponível.");
+    private void lockCohort(long tenant, long id) {
+        db.sql("select id from cohort where tenant_id = ? and id = ? for no key update")
+            .params(tenant, id).query(Long.class).optional()
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Turma indisponível."));
     }
 
     private Cohort loadCohort(long tenant, long id) {
@@ -246,34 +250,34 @@ class CohortManagement {
         );
     }
 
-    private void syncPreparationStations(long tenant, long cohortId) {
+    private List<Long> lockPreparationExams(long tenant, long cohortId) {
+        // Lock before changing membership so opening and station creation see one complete roster.
+        return db.sql("""
+            select e.id from exam e
+            join exam_cohort ec on (ec.tenant_id, ec.exam_id) = (e.tenant_id, e.id)
+            where e.tenant_id = ? and ec.cohort_id = ? and e.status = 'PREPARATION'
+            order by e.id for update of e
+            """).params(tenant, cohortId).query(Long.class).list();
+    }
+
+    private void syncPreparationStations(long tenant, List<Long> exams) {
+        if (exams.isEmpty()) return;
         db.sql("""
-            insert into station_student (tenant_id, station_id, student_id)
-            select sc.tenant_id, sc.station_id, cs.student_id
-            from station_cohort sc
-            join station s on (s.tenant_id, s.id) = (sc.tenant_id, sc.station_id)
-            join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
-            join cohort_student cs on (cs.tenant_id, cs.cohort_id) = (sc.tenant_id, sc.cohort_id)
-            where sc.tenant_id = ? and sc.cohort_id = ? and e.status = 'PREPARATION'
-            on conflict do nothing
-            """).params(tenant, cohortId).update();
-        db.sql("""
-            delete from station_student ss
-            where ss.tenant_id = ?
-              and exists (
-                  select 1 from station_cohort sc
-                  join station s on (s.tenant_id, s.id) = (sc.tenant_id, sc.station_id)
-                  join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
-                  where (sc.tenant_id, sc.station_id) = (ss.tenant_id, ss.station_id)
-                    and sc.cohort_id = ? and e.status = 'PREPARATION'
-              )
+            with target_stations as (
+                select tenant_id, id, exam_id from station where tenant_id = :tenant and exam_id in (:exams)
+            ), eligible as (
+                select distinct s.id as station_id, cs.student_id from target_stations s
+                join exam_cohort ec on (ec.tenant_id, ec.exam_id) = (s.tenant_id, s.exam_id)
+                join cohort_student cs on (cs.tenant_id, cs.cohort_id) = (ec.tenant_id, ec.cohort_id)
+            ), added as (
+                insert into station_student (tenant_id, station_id, student_id)
+                select :tenant, station_id, student_id from eligible on conflict do nothing
+            )
+            delete from station_student ss using target_stations s
+            where (ss.tenant_id, ss.station_id) = (s.tenant_id, s.id)
               and not exists (
-                  select 1 from station_cohort sc2
-                  join cohort_student cs2
-                    on (cs2.tenant_id, cs2.cohort_id) = (sc2.tenant_id, sc2.cohort_id)
-                  where (sc2.tenant_id, sc2.station_id) = (ss.tenant_id, ss.station_id)
-                    and cs2.student_id = ss.student_id
+                  select 1 from eligible where (station_id, student_id) = (ss.station_id, ss.student_id)
               )
-            """).params(tenant, cohortId).update();
+            """).param("tenant", tenant).param("exams", exams).update();
     }
 }

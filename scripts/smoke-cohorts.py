@@ -82,7 +82,7 @@ def main():
         updated_cohorts, _ = coordinator.request(cohorts_path)
         assert next(group for group in updated_cohorts if group["id"] == cohort_b["id"]) == cohort_b
 
-        # 3. Publish checklist & create exam with multi-cohort station (deduplication + PREPARATION sync)
+        # 3. Both stations inherit the same deduplicated exam roster.
         draft, _ = coordinator.request(management + "/checklists", "POST", {
             "title": f"Checklist {tag}",
             "criteria": [{
@@ -91,59 +91,52 @@ def main():
             }],
         })
         pub, _ = coordinator.request(f"{management}/checklists/{draft['id']}/publication", "PUT")
-        exam, _ = coordinator.request(management + "/exams", "POST", {"title": f"Prova {tag}"})
+        exam, _ = coordinator.request(management + "/exams", "POST", {
+            "title": f"Prova {tag}", "cohortIds": [cohort_a["id"], cohort_b["id"], cohort_a["id"]],
+        })
         exam_path = f"{management}/exams/{exam['id']}"
+        assert set(exam["cohortIds"]) == {cohort_a["id"], cohort_b["id"]}
+        assert len(exam["cohortIds"]) == 2 and exam["studentCount"] == 2
 
-        # Station 1 gets both cohort_a and cohort_b (s_shared is in both -> deduplicated to 2 students)
+        station_config = {
+            "checklistId": pub["publishedVersionId"], "weight": 1, "examinerIds": [1],
+        }
         station_1, _ = coordinator.request(exam_path + "/stations", "POST", {
-            "title": "Estação Multi-turma",
-            "checklistId": pub["publishedVersionId"],
-            "weight": 1,
-            "examinerIds": [1],
-            "cohortIds": [cohort_a["id"], cohort_b["id"]],
+            **station_config, "title": "Estação 1",
         })
-        assert station_1["studentCount"] == 2
-        assert set(station_1["cohortIds"]) == {cohort_a["id"], cohort_b["id"]}
-
-        # Station 2 gets cohort_c (1 student: s_only_a)
         station_2, _ = coordinator.request(exam_path + "/stations", "POST", {
-            "title": "Estação Turma C",
-            "checklistId": pub["publishedVersionId"],
-            "weight": 1,
-            "examinerIds": [1],
-            "cohortIds": [cohort_c["id"]],
+            **station_config, "title": "Estação 2",
         })
-        assert station_2["studentCount"] == 1
+        assert all(station["studentCount"] == 2 and "cohortIds" not in station for station in (station_1, station_2))
 
-        def station_student_count(station_id):
+        def assert_student_count(count):
             overview, _ = coordinator.request(management)
-            return next(s["studentCount"] for s in overview["stations"] if s["id"] == station_id)
+            current_exam = next(row for row in overview["exams"] if row["id"] == exam["id"])
+            assert current_exam["studentCount"] == count
+            stations = [row for row in overview["stations"] if row["examId"] == exam["id"]]
+            assert len(stations) == 2 and all(row["studentCount"] == count for row in stations)
 
-        # Sync in PREPARATION:
-        # - Add s_added_later to cohort_b -> station_1 count becomes 3
+        # Membership changes affect every station. An unrelated cohort has no effect.
+        coordinator.request(f"{cohorts_path}/{cohort_c['id']}/students", "POST", {"studentIds": [s_added_later["id"]]})
+        assert_student_count(2)
         coordinator.request(f"{cohorts_path}/{cohort_b['id']}/students", "POST", {"studentIds": [s_added_later["id"]]})
-        assert station_student_count(station_1["id"]) == 3
-
-        # - Remove s_shared from cohort_a -> STILL in cohort_b, so station_1 count stays 3!
+        assert_student_count(3)
         coordinator.request(f"{cohorts_path}/{cohort_a['id']}/students/{s_shared['id']}", "DELETE")
-        assert station_student_count(station_1["id"]) == 3
-
-        # - Remove s_only_a from cohort_a -> no other cohort in station_1 has s_only_a, so count drops to 2!
+        assert_student_count(3)
         coordinator.request(f"{cohorts_path}/{cohort_a['id']}/students/{s_only_a['id']}", "DELETE")
-        assert station_student_count(station_1["id"]) == 2
-
-        # - Empty cohort_c while in PREPARATION -> opening exam MUST fail with 422!
-        coordinator.request(f"{cohorts_path}/{cohort_c['id']}/students/{s_only_a['id']}", "DELETE")
-        assert station_student_count(station_2["id"]) == 0
+        assert_student_count(2)
+        coordinator.request(f"{cohorts_path}/{cohort_b['id']}/students/{s_shared['id']}", "DELETE")
+        coordinator.request(f"{cohorts_path}/{cohort_b['id']}/students/{s_added_later['id']}", "DELETE")
+        assert_student_count(0)
         coordinator.request(exam_path + "/opening", "PUT", expected=422)
-
-        # - Restore s_only_a to cohort_c -> now exam opens cleanly!
-        coordinator.request(f"{cohorts_path}/{cohort_c['id']}/students/{s_only_a['id']}", "POST")
-        assert station_student_count(station_2["id"]) == 1
+        coordinator.request(f"{cohorts_path}/{cohort_a['id']}/students/{s_shared['id']}", "POST")
+        coordinator.request(f"{cohorts_path}/{cohort_b['id']}/students/{s_added_later['id']}", "POST")
+        assert_student_count(2)
         opened, _ = coordinator.request(exam_path + "/opening", "PUT")
         assert coordinator.request(exam_path + "/opening", "PUT")[0] == opened
 
         # 4. Immutability after OPEN:
+        assert_student_count(2)
         st1_path = f"/institutions/1/stations/{station_1['id']}"
         eligible_before, _ = evaluator.request(st1_path + "/eligible-students")
         assert {s["id"] for s in eligible_before} == {s_shared["id"], s_added_later["id"]}
@@ -153,8 +146,10 @@ def main():
         # Add s_only_a back to cohort_a AFTER exam is OPEN -> must NOT inject into already-OPEN station_1!
         coordinator.request(f"{cohorts_path}/{cohort_a['id']}/students/{s_only_a['id']}", "POST")
 
-        eligible_after, _ = evaluator.request(st1_path + "/eligible-students")
-        assert {s["id"] for s in eligible_after} == {s_shared["id"], s_added_later["id"]}
+        assert_student_count(2)
+        for station in (station_1, station_2):
+            eligible_after, _ = evaluator.request(f"/institutions/1/stations/{station['id']}/eligible-students")
+            assert {s["id"] for s in eligible_after} == {s_shared["id"], s_added_later["id"]}
 
         # s_added_later can still be assessed and finalized normally
         assess_path = f"{st1_path}/assessments/{s_added_later['id']}"
@@ -179,8 +174,8 @@ def main():
             ) select 'station_student_delete:' || count(*) from ds;
             do $$
             begin
-                insert into station_cohort (tenant_id, station_id, cohort_id)
-                    values (1, {station_1['id']}, {cohort_c['id']});
+                insert into exam_cohort (tenant_id, exam_id, cohort_id)
+                    values (1, {exam['id']}, {cohort_c['id']});
                 raise exception 'INSERT_SHOULD_FAIL';
             exception when insufficient_privilege then
                 null;
@@ -204,7 +199,7 @@ def main():
             delete from assessment_answer where tenant_id = 1 and station_id in ({station_sql});
             delete from assessment where tenant_id = 1 and station_id in ({station_sql});
             delete from station_student where tenant_id = 1 and station_id in ({station_sql});
-            delete from station_cohort where tenant_id = 1 and station_id in ({station_sql});
+            delete from exam_cohort where tenant_id = 1 and exam_id = {exam_id};
             delete from station_examiner where tenant_id = 1 and station_id in ({station_sql});
             delete from station where tenant_id = 1 and id in ({station_sql});
             delete from exam where tenant_id = 1 and id = {exam_id};

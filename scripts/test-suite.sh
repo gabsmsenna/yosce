@@ -88,6 +88,7 @@ export OSCE_TLS_KEY="$run_dir/localhost.key"
 export OSCE_TLS_CERT="$run_dir/localhost.crt"
 export VITE_API_TARGET="$OSCE_DEMO_API"
 export OSCE_FIXTURE_PASSWORD=osce-avaliacao-demo
+export OSCE_CROSS_INSTITUTION_FIXTURES=true
 export OSCE_JWT_KEY OSCE_DB_APP_PASSWORD OSCE_TEST_TLS_SPKI
 OSCE_JWT_KEY=$(openssl rand -base64 32)
 OSCE_DB_APP_PASSWORD=$(openssl rand -hex 24)
