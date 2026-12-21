@@ -5,6 +5,7 @@ import lightLogo from './assets/yosce-light.webp'
 import { Alert, AlertDescription } from './components/ui/alert'
 import { Button } from './components/ui/button'
 import { Card } from './components/ui/card'
+import { Checkbox } from './components/ui/checkbox'
 import { Input } from './components/ui/input'
 import { Label } from './components/ui/label'
 
@@ -83,11 +84,11 @@ export function Login({ pending, error, onLogin }: {
             </div>
           </div>
 
-          <label className="flex min-h-8 items-center gap-2.5 text-sm text-muted-foreground">
-            <input
-              type="checkbox" checked={keepSignedIn} disabled={pending}
+          <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-muted-foreground">
+            <Checkbox
+              checked={keepSignedIn}
+              disabled={pending}
               onChange={event => setKeepSignedIn(event.target.checked)}
-              className="size-[1.125rem] shrink-0 accent-primary"
             />
             Manter conectado neste aparelho durante a prova
           </label>

@@ -1019,6 +1019,7 @@ export function ChecklistEditor({
       {confirmingPublish && (
         <ConfirmDialog
           title="Publicar checklist"
+          dismissible={!pending}
           onClose={() => {
             if (!pending) setConfirmingPublish(false)
           }}

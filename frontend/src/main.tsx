@@ -12,8 +12,6 @@ import {
   Lock,
   LogOut,
   RefreshCw,
-  Wifi,
-  WifiOff,
   Search,
   SlidersHorizontal,
   UserCheck,
@@ -32,6 +30,7 @@ import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashb
 import type { ExaminerNavigation, ExaminerSection } from './ExaminerDashboard'
 import { ConfirmDialog } from './ConfirmDialog'
 import { AssessmentWorkspace, EvaluationReview, EvaluationStudentPicker, evaluationSummary } from './AssessmentWorkspace'
+import { ConnectionStatus, resolveConnectionState, type ConnectionState } from './components/ConnectionStatus'
 import darkLogo from './assets/yosce-dark.webp'
 import { Login } from './Login'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -64,6 +63,12 @@ function subscribeToConnection(onChange: () => void) {
   }
 }
 
+type HeaderConnection = {
+  state?: ConnectionState
+  serverUnavailable?: boolean
+  onRetry?: () => void
+}
+
 function Header({
   institution,
   onSwitch,
@@ -75,6 +80,7 @@ function Header({
   navigation,
   sectionNavigation,
   accountEmail,
+  connection,
 }: {
   institution?: string
   onSwitch?: () => void
@@ -86,6 +92,7 @@ function Header({
   navigation?: ExaminerNavigation
   sectionNavigation?: ReactNode
   accountEmail?: string | null
+  connection?: HeaderConnection
 }) {
   const [confirmExit, setConfirmExit] = useState(false)
   const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine)
@@ -99,14 +106,16 @@ function Header({
     'border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20',
     hasDashboardMenu && 'max-sm:gap-1.5 max-sm:px-2.5 max-sm:text-xs',
   )
-  const connectionStatus = (hasManagementMenu || navigation) && (
-    <span role="status" className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium', connected ? 'border-white/20 bg-white/8 text-white' : 'border-white/25 bg-white/10 text-brand-light')}>
-      {connected
-        ? <span aria-hidden className="size-2 rounded-full bg-emerald-400" />
-        : <WifiOff aria-hidden className="size-3.5" />}
-      {connected ? 'Online' : 'Sem conexão'}
-    </span>
-  )
+  const connectionState =
+    connection?.state ??
+    navigation?.connectionState ??
+    resolveConnectionState({
+      online: connected,
+      serverUnavailable: connection?.serverUnavailable,
+      offlineDraft: navigation?.offlineDraft,
+    })
+  const retryConnection = connection?.onRetry ?? navigation?.onRetryConnection
+  const showConnectionStatus = Boolean(hasManagementMenu || navigation)
   const initials = accountEmail?.split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toLocaleUpperCase('pt-BR')
   const accountIdentity = showAccount && (
     <div className="flex min-w-0 items-center gap-2.5 text-white">
@@ -159,7 +168,11 @@ function Header({
           <span className="hidden max-w-48 text-xs font-medium text-white/85 wrap-anywhere sm:inline">
             {institutionLabel}
           </span>
-          {connectionStatus && <div className="hidden sm:flex">{connectionStatus}</div>}
+          {showConnectionStatus && (
+            <div className="hidden sm:flex">
+              <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} />
+            </div>
+          )}
           {accountIdentity && (
             <div className="hidden min-w-0 max-w-56 items-center border-l border-white/15 pl-3 sm:flex">{accountIdentity}</div>
           )}
@@ -179,10 +192,12 @@ function Header({
             </Button>
           )}
         </div>
-        {(accountIdentity || connectionStatus || (!hasManagementMenu && institutionLabel)) && (
+        {(accountIdentity || showConnectionStatus || (!hasManagementMenu && institutionLabel)) && (
           <div className="flex w-full min-w-0 items-center justify-between gap-3 sm:hidden">
             {accountIdentity || <p className="truncate text-xs text-white/85">{institutionLabel}</p>}
-            {connectionStatus}
+            {showConnectionStatus && (
+              <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} announce={false} />
+            )}
           </div>
         )}
       </div>
@@ -245,6 +260,7 @@ function AssessmentApp({
   const [discarding, setDiscarding] = useState(false)
   const [storageError, setStorageError] = useState('')
   const [connected, setConnected] = useState(navigator.onLine)
+  const [apiUnavailable, setApiUnavailable] = useState(false)
   const [expired, setExpired] = useState(false)
   const syncInFlight = useRef(false)
   const [pending, setPending] = useState('Carregando…')
@@ -267,9 +283,13 @@ function AssessmentApp({
     setError('')
     try {
       await work()
+      setApiUnavailable(false)
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : 'Ocorreu um erro. Tente novamente.'
       setError(message)
+      if (unavailable(failure) || (failure instanceof HttpError && failure.status >= 500)) {
+        setApiUnavailable(true)
+      }
       if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(message)
       onFailure?.()
     } finally {
@@ -344,9 +364,13 @@ function AssessmentApp({
         await adoptServer(await request<Assessment>(path))
         setExpired(false)
       }
+      setApiUnavailable(false)
     } catch (failure) {
       const rejected = failure instanceof HttpError && [404, 409, 422].includes(failure.status)
       if (rejected) setConflict(true)
+      else if (unavailable(failure) || (failure instanceof HttpError && failure.status >= 500)) {
+        setApiUnavailable(true)
+      }
       setSyncError(failure instanceof Error ? failure.message : 'As respostas locais aguardam sincronização.')
       if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(failure.message)
     } finally {
@@ -597,10 +621,32 @@ function AssessmentApp({
     student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
   )
 
+  const serverUnavailable = apiUnavailable || saveFailed || Boolean(syncError && !conflict)
+  const connectionState = resolveConnectionState({
+    online: connected,
+    serverUnavailable,
+    syncing,
+    offlineDraft: Boolean(prepared) && !expired,
+  })
+  const retryConnection = assessment
+    ? () => {
+        if (prepared && (remaining > 0 || syncError)) {
+          void synchronize(true)
+        } else {
+          void run('Recarregando avaliação…', async () => {
+            await adoptServer(await request<Assessment>(assessmentPath(assessment.station.id, assessment.student.id)))
+            setSaveFailed(false)
+          })
+        }
+      }
+    : loadDashboard
+
   const navigation: ExaminerNavigation = {
     section,
     connected,
     offlineDraft: Boolean(prepared) && !expired,
+    connectionState,
+    onRetryConnection: retryConnection,
     onNavigate: station || assessment ? undefined : next => {
       setSection(next)
       setError('')
@@ -901,6 +947,8 @@ function AssessmentApp({
             busy={busy}
             locked={busy || finalized || confirming || closed || conflict || expired || (!connected && !prepared)}
             connected={connected}
+            connectionState={connectionState}
+            onRetryConnection={retryConnection}
             finalized={finalized}
             closed={closed}
             saving={busy || syncing}
@@ -1160,7 +1208,12 @@ function AuthenticatedApp() {
           setCoordinate(!coordinate)
         }
       : undefined
-  const header = (sectionBusy = false, navigation?: ExaminerNavigation, sectionNavigation?: ReactNode) => (
+  const header = (
+    sectionBusy = false,
+    navigation?: ExaminerNavigation,
+    sectionNavigation?: ReactNode,
+    connection?: HeaderConnection,
+  ) => (
     <Header
       institution={institution?.name}
       accountEmail={currentAccountEmail()}
@@ -1171,6 +1224,7 @@ function AuthenticatedApp() {
       busy={pending || sectionBusy}
       navigation={navigation}
       sectionNavigation={sectionNavigation}
+      connection={connection}
     />
   )
 
@@ -1189,7 +1243,7 @@ function AuthenticatedApp() {
           <Management
             key={institution.id}
             tenant={institution.id}
-            header={(busy, sections) => header(busy, undefined, sections)}
+            header={(busy, sections, connection) => header(busy, undefined, sections, connection)}
             onSessionEnded={closeSession}
           />
         ) : (

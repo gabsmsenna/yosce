@@ -87,4 +87,107 @@ describe('avaliação de estação', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Confirmar finalização' }))
     expect(onSubmit).toHaveBeenCalledOnce()
   })
+
+  it('exibe Servidor indisponível com ação de tentativa no cabeçalho quando a API falha mesmo online', async () => {
+    const onRetryConnection = vi.fn()
+    const user = userEvent.setup()
+    render(<AssessmentWorkspace
+      assessment={draft} summary={evaluationSummary(draft)}
+      busy={false} locked={false} connected connectionState="server-unavailable" onRetryConnection={onRetryConnection}
+      finalized={false} closed={false} saving={false}
+      pendingPositions={new Set()} saveStatus="Salvamento sem confirmação"
+      backLabel="Voltar às estações" leaveBlocked switchBlocked
+      onBack={vi.fn()} onSelectStudent={vi.fn()} onAnswer={vi.fn()} onConfirm={vi.fn()}
+      canFinalize={false} finalizationHint="Recarregue para conferir as respostas."
+    />)
+
+    expect(screen.getByText('Servidor indisponível')).toBeVisible()
+    expect(screen.queryByText('Online')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Tentar novamente/i }))
+    expect(onRetryConnection).toHaveBeenCalledOnce()
+  })
+
+  it('exibe Sem respostas e — / 10 no rascunho vazio e só mostra 0,0 / 10 após marcação explícita de zero', () => {
+    const emptyProps = {
+      busy: false,
+      locked: false,
+      connected: true,
+      finalized: false,
+      closed: false,
+      saving: false,
+      pendingPositions: new Set<number>(),
+      saveStatus: 'Rascunho salvo no servidor',
+      backLabel: 'Voltar às estações',
+      leaveBlocked: false,
+      switchBlocked: false,
+      onBack: vi.fn(),
+      onSelectStudent: vi.fn(),
+      onAnswer: vi.fn(),
+      onConfirm: vi.fn(),
+      canFinalize: false,
+      finalizationHint: 'Responda aos critérios pendentes.',
+    }
+
+    const { rerender } = render(
+      <AssessmentWorkspace assessment={draft} summary={evaluationSummary(draft)} {...emptyProps} />,
+    )
+
+    expect(screen.getByText('Sem respostas')).toBeVisible()
+    expect(screen.queryByText('Nota parcial')).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toHaveTextContent('— / 10')
+    expect(screen.queryByText('0,0')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveClass('sm:text-sm')
+    expect(screen.getByText('Responda aos critérios pendentes.')).toHaveClass('sm:text-sm')
+
+    const zeroAnswered = { ...draft, answers: { 1: 1 } }
+    rerender(
+      <AssessmentWorkspace assessment={zeroAnswered} summary={evaluationSummary(zeroAnswered)} {...emptyProps} />,
+    )
+
+    expect(screen.getByText('1 de 3 critérios respondidos')).toBeVisible()
+    expect(screen.getByText('Nota parcial')).toBeVisible()
+    expect(screen.getByText('0,0')).toHaveTextContent('0,0 / 10')
+  })
+
+  it('diferencia visualmente o modo somente leitura em avaliação finalizada com banner de consulta', () => {
+    const finalizedView: Assessment = {
+      ...draft,
+      answers: { 1: 3, 2: 2, 3: 1 },
+      finalizedAt: '2026-12-20T21:00:00Z',
+      score: 5,
+    }
+    render(
+      <AssessmentWorkspace
+        assessment={finalizedView}
+        summary={evaluationSummary(finalizedView)}
+        busy={false}
+        locked
+        connected
+        finalized
+        closed={false}
+        saving={false}
+        pendingPositions={new Set()}
+        saveStatus="Finalização confirmada pelo servidor"
+        backLabel="Voltar às estações"
+        leaveBlocked={false}
+        switchBlocked={false}
+        onBack={vi.fn()}
+        onSelectStudent={vi.fn()}
+        onAnswer={vi.fn()}
+        onConfirm={vi.fn()}
+        canFinalize={false}
+      />,
+    )
+
+    expect(screen.getByText(/Avaliação finalizada — registro disponível apenas para consulta/i)).toBeVisible()
+    expect(screen.getByText('Nota final')).toBeVisible()
+
+    const firstCriterion = screen.getByRole('group', { name: '1. Identificação' })
+    const selectedLabel = within(firstCriterion).getByRole('radio', { name: /^Realizou/ }).closest('label')!
+    const unselectedLabel = within(firstCriterion).getByRole('radio', { name: /^Parcial/ }).closest('label')!
+
+    expect(selectedLabel).toHaveClass('bg-station-action', 'text-white')
+    expect(unselectedLabel).toHaveClass('bg-muted/50', 'text-muted-foreground', 'border-border/60', 'cursor-default')
+    expect(unselectedLabel).not.toHaveClass('cursor-pointer', 'bg-card')
+  })
 })

@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowLeft, ChevronDown, CircleCheck, CircleX, ClipboardCheck, Contrast, Loader2, Wifi, WifiOff } from 'lucide-react'
+import { ArrowLeft, ChevronDown, CircleCheck, CircleX, ClipboardCheck, Contrast, Loader2, Lock } from 'lucide-react'
 import type { Assessment, DashboardStudent } from './api'
+import { ConnectionStatus, resolveConnectionState, type ConnectionState } from './components/ConnectionStatus'
 import { ConfirmDialog } from './ConfirmDialog'
 import darkLogo from './assets/yosce-dark.webp'
 import lightLogo from './assets/yosce-light.webp'
+import { Alert, AlertDescription } from './components/ui/alert'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Progress } from './components/ui/progress'
@@ -44,7 +46,7 @@ export function evaluationSummary({ criteria, answers }: Assessment) {
 }
 
 export function AssessmentWorkspace({
-  assessment, summary, busy, locked, connected, finalized, closed, saving,
+  assessment, summary, busy, locked, connected, connectionState, onRetryConnection, finalized, closed, saving,
   pendingPositions, saveStatus, backLabel, leaveBlocked, switchBlocked,
   onBack, onSelectStudent, onAnswer, onConfirm, canFinalize, finalizationHint, children, notesEditor,
 }: {
@@ -53,6 +55,8 @@ export function AssessmentWorkspace({
   busy: boolean
   locked: boolean
   connected: boolean
+  connectionState?: ConnectionState
+  onRetryConnection?: () => void
   finalized: boolean
   closed: boolean
   saving: boolean
@@ -73,7 +77,14 @@ export function AssessmentWorkspace({
 }) {
   const { answered, score } = summary
   const total = assessment.criteria.length
-  const displayedScore = assessment.score ?? score
+  const readOnly = finalized || closed
+  const hasDisplayedScore = finalized || answered > 0
+  const displayedScore = hasDisplayedScore ? (assessment.score ?? score) : null
+  const scoreLabel = finalized ? 'Nota final' : answered === 0 ? 'Sem respostas' : 'Nota parcial'
+  const resolvedConnectionState = connectionState ?? resolveConnectionState({
+    online: connected,
+    syncing: saving && !busy,
+  })
   const student = (
     <span className="min-w-0 text-left">
       <span className="block font-semibold wrap-anywhere">{assessment.student.name}</span>
@@ -106,16 +117,27 @@ export function AssessmentWorkspace({
             {student}
             <ChevronDown aria-hidden className="size-4 shrink-0 text-white/80" />
           </button>
-          <span className={cn('col-start-3 row-start-1 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/8 px-2.5 py-1 text-xs font-medium md:col-start-5', !connected && 'text-brand-light')}>
-            {connected ? <Wifi aria-hidden className="size-3.5" /> : <WifiOff aria-hidden className="size-3.5" />}
-            {connected ? 'Online' : 'Sem conexão'}
-          </span>
+          <ConnectionStatus
+            state={resolvedConnectionState}
+            onRetry={onRetryConnection}
+            retrying={busy || saving}
+            announce={false}
+            className="col-start-3 row-start-1 md:col-start-5"
+          />
         </div>
       </header>
 
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-4 px-4 py-5 sm:px-6 sm:py-7">
           {children}
+          {finalized && (
+            <Alert className="bg-muted/60 text-foreground">
+              <Lock aria-hidden />
+              <AlertDescription>
+                Avaliação finalizada — registro disponível apenas para consulta.
+              </AlertDescription>
+            </Alert>
+          )}
           {assessment.criteria.map(criterion => {
             const maximum = Math.max(0, ...criterion.options.map(option => option.points))
             const selected = criterion.options.find(option => option.id === assessment.answers[criterion.position])
@@ -142,7 +164,11 @@ export function AssessmentWorkspace({
                     return (
                       <label key={option.id} className={cn(
                         'relative flex min-h-14 min-w-0 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors duration-150 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring',
-                        checked ? state.button : 'border-input bg-card text-foreground',
+                        checked
+                          ? state.button
+                          : readOnly
+                            ? 'cursor-default border-border/60 bg-muted/50 text-muted-foreground'
+                            : 'border-input bg-card text-foreground',
                         !locked && 'cursor-pointer',
                         !locked && !checked && 'hover:border-primary hover:bg-muted',
                       )}>
@@ -166,21 +192,21 @@ export function AssessmentWorkspace({
           <div className="min-w-0 space-y-1.5">
             <p className="text-xs font-semibold sm:text-sm">{answered} de {total} critérios respondidos</p>
             <Progress value={total ? (answered / total) * 100 : 0} aria-label="Critérios respondidos" className="h-1.5 max-w-64 [&>div]:bg-station-action" />
-            <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground sm:text-sm">
               {saving && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />}
               {saveStatus}
             </p>
           </div>
           <div className="border-l pl-3 sm:pl-5">
-            <p className="text-xs font-medium text-muted-foreground">{finalized ? 'Nota final' : 'Nota parcial'}</p>
+            <p className="text-xs font-medium text-muted-foreground">{scoreLabel}</p>
             <p className="text-lg font-semibold text-primary sm:text-xl">{displayedScore === null ? '—' : number.format(displayedScore)} <span className="text-xs font-medium text-muted-foreground">/ 10</span></p>
           </div>
           {!finalized && !closed && (
-            <div className="col-span-2 flex flex-col items-stretch gap-1 sm:col-span-1 sm:max-w-64">
+            <div className="col-span-2 flex flex-col items-stretch gap-1 sm:col-span-1 sm:max-w-72">
               <Button disabled={busy || !canFinalize} onClick={onConfirm} aria-describedby={finalizationHint ? 'assessment-finish-hint' : undefined} className="min-h-12">
                 Finalizar avaliação <ClipboardCheck />
               </Button>
-              {finalizationHint && <p id="assessment-finish-hint" className="text-xs text-muted-foreground">{finalizationHint}</p>}
+              {finalizationHint && <p id="assessment-finish-hint" className="text-xs text-muted-foreground sm:text-sm">{finalizationHint}</p>}
             </div>
           )}
         </div>
@@ -200,7 +226,7 @@ export function EvaluationReview({ assessment, summary, notes, busy, blocked, on
   error: string
 }) {
   return (
-    <ConfirmDialog title="Resumo da avaliação" onClose={() => { if (!busy) onCancel() }} actions={<>
+    <ConfirmDialog title="Resumo da avaliação" dismissible={!busy} onClose={() => { if (!busy) onCancel() }} actions={<>
       <Button autoFocus variant="outline" onClick={onCancel} disabled={busy}>Voltar e revisar</Button>
       <Button disabled={busy || blocked} onClick={onSubmit}>{busy && <Loader2 className="animate-spin" />} Confirmar finalização</Button>
     </>}>

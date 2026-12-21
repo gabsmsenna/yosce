@@ -30,7 +30,22 @@ afterEach(() => {
 
 function renderManagement() {
   const sessionEnded = vi.fn()
-  render(<Management tenant={1} header={(_, tabs) => <header>{tabs}</header>} onSessionEnded={sessionEnded} />)
+  render(
+    <Management
+      tenant={1}
+      header={(_, tabs, connection) => (
+        <header>
+          {tabs}
+          {connection?.serverUnavailable && (
+            <button type="button" onClick={connection.onRetry}>
+              Servidor indisponível
+            </button>
+          )}
+        </header>
+      )}
+      onSessionEnded={sessionEnded}
+    />,
+  )
   return { sessionEnded, user: userEvent.setup() }
 }
 
@@ -40,9 +55,11 @@ it('recarrega a gestão quando a consulta inicial falha', async () => {
   const { user, sessionEnded } = renderManagement()
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Gestão temporariamente indisponível.')
+  expect(screen.getByRole('button', { name: 'Servidor indisponível' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
   expect(await screen.findByLabelText('Matrícula', { exact: true })).toBeEnabled()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Servidor indisponível' })).not.toBeInTheDocument()
   expect(sessionEnded).not.toHaveBeenCalled()
   expect(request.mock.calls.map(([path]) => path)).toEqual([base, base + '/cohorts', base, base + '/cohorts'])
 })

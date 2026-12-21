@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { HttpError, signedRequest } from './session'
+import { HttpError, signedRequest, unavailable } from './session'
 import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
 import ExamResults from './ExamResults'
 import type { Cohort } from './api'
@@ -34,6 +34,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import {
   Dialog,
@@ -165,7 +166,11 @@ export default function Management({
   onSessionEnded,
 }: {
   tenant: number
-  header: (busy: boolean, sections: ReactNode) => ReactNode
+  header: (
+    busy: boolean,
+    sections: ReactNode,
+    connection?: { serverUnavailable?: boolean; onRetry?: () => void },
+  ) => ReactNode
   onSessionEnded: (message: string) => void
 }) {
   const base = '/institutions/' + tenant + '/management'
@@ -173,13 +178,19 @@ export default function Management({
   const [data, setData] = useState<Overview>()
   const [cohorts, setCohorts] = useState<ManagedCohort[]>([])
   const [pending, setPending] = useState(true)
+  const [serverUnavailable, setServerUnavailable] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+
+  function isServerFailure(failure: unknown) {
+    return unavailable(failure) || (failure instanceof HttpError && failure.status >= 500)
+  }
 
   function showError(failure: unknown) {
     const detail = failure instanceof Error ? failure.message : 'Não foi possível concluir a operação.'
     setError(detail)
     toast.error(detail)
+    if (isServerFailure(failure)) setServerUnavailable(true)
     if (failure instanceof HttpError && failure.status === 401) onSessionEnded(detail)
   }
 
@@ -193,6 +204,7 @@ export default function Management({
       ])
       setData(overview)
       setCohorts(groups)
+      setServerUnavailable(false)
     } catch (failure) {
       showError(failure)
     } finally {
@@ -252,6 +264,7 @@ export default function Management({
     setMessage('')
     try {
       apply(await work())
+      setServerUnavailable(false)
       setMessage(success)
       toast.success(success)
     } catch (failure) {
@@ -273,24 +286,28 @@ export default function Management({
       }}
     >
       <div className="min-h-screen bg-background">
-        {header(pending, (
-          <TabsList
-            aria-label="Preparação da prova"
-            variant="header"
-          >
-            {managementSections.map(({ label, icon: Icon }) => (
-              <TabsTrigger
-                key={label}
-                value={label}
-                disabled={pending}
-                variant="header"
-              >
-                <Icon aria-hidden className="size-4 shrink-0 max-sm:size-[18px]" />
-                <span>{label}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        ))}
+        {header(
+          pending,
+          (
+            <TabsList
+              aria-label="Preparação da prova"
+              variant="header"
+            >
+              {managementSections.map(({ label, icon: Icon }) => (
+                <TabsTrigger
+                  key={label}
+                  value={label}
+                  disabled={pending}
+                  variant="header"
+                >
+                  <Icon aria-hidden className="size-4 shrink-0 max-sm:size-[18px]" />
+                  <span>{label}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          ),
+          { serverUnavailable, onRetry: () => void load() },
+        )}
         <main className="dashboard-content mx-auto w-full max-w-5xl px-4 pt-8 sm:px-6 sm:py-10">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
@@ -1615,12 +1632,11 @@ function ReportPolicySettings({
       <CardContent>
         <form onSubmit={submit}>
           <fieldset disabled={pending} className="space-y-4">
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5">
-              <input
-                type="checkbox"
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5 transition-colors hover:bg-muted/30">
+              <Checkbox
                 checked={policy.showCriteria}
                 onChange={e => setPolicy({ ...policy, showCriteria: e.target.checked })}
-                className="mt-0.5 size-4"
+                className="mt-0.5"
               />
               <div>
                 <div className="text-sm font-medium text-foreground">Exibir critérios detalhados</div>
@@ -1630,12 +1646,11 @@ function ReportPolicySettings({
               </div>
             </label>
 
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5">
-              <input
-                type="checkbox"
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5 transition-colors hover:bg-muted/30">
+              <Checkbox
                 checked={policy.showWeights}
                 onChange={e => setPolicy({ ...policy, showWeights: e.target.checked })}
-                className="mt-0.5 size-4"
+                className="mt-0.5"
               />
               <div>
                 <div className="text-sm font-medium text-foreground">Exibir pesos das estações</div>
@@ -1645,12 +1660,11 @@ function ReportPolicySettings({
               </div>
             </label>
 
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5">
-              <input
-                type="checkbox"
+            <label className="flex min-h-12 cursor-pointer items-start gap-3 rounded-lg border border-border p-3.5 transition-colors hover:bg-muted/30">
+              <Checkbox
                 checked={policy.showObservations}
                 onChange={e => setPolicy({ ...policy, showObservations: e.target.checked })}
-                className="mt-0.5 size-4"
+                className="mt-0.5"
               />
               <div>
                 <div className="text-sm font-medium text-foreground">Exibir observações do examinador</div>
@@ -2026,8 +2040,7 @@ function Assignments({
                 )}
               >
                 <span className="flex items-center gap-2.5">
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={checked}
                     disabled={item.disabled}
                     onChange={event =>
@@ -2037,17 +2050,7 @@ function Assignments({
                           : selected.filter(id => id !== item.id),
                       )
                     }
-                    className="sr-only"
                   />
-                  <span
-                    className={cn(
-                      'flex size-4 shrink-0 items-center justify-center rounded border transition-colors duration-150',
-                      checked ? 'border-primary bg-primary text-white' : 'border-zinc-300 bg-card',
-                    )}
-                    aria-hidden="true"
-                  >
-                    {checked && <Check className="size-3 stroke-[3]" />}
-                  </span>
                   <span>{item.name}</span>
                 </span>
                 {item.meta && (

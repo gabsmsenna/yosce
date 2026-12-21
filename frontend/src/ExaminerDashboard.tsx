@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ArrowRight, Clock, BarChart3, ChevronRight, ClipboardList, Eye, Play, Search, Users } from 'lucide-react'
 import type { DashboardStation, DashboardStudent, Station } from './api'
+import type { ConnectionState } from './components/ConnectionStatus'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
@@ -21,6 +22,8 @@ export type ExaminerNavigation = {
   onNavigate?: (section: ExaminerSection) => void
   connected: boolean
   offlineDraft?: boolean
+  connectionState?: ConnectionState
+  onRetryConnection?: () => void
 }
 
 const filters = ['Todas', 'Em andamento', 'Aguardando início', 'Concluídas', 'Indisponíveis'] as const
