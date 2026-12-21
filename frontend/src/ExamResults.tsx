@@ -3,7 +3,6 @@ import type { FormEvent } from 'react'
 import {
   AlertCircle,
   AlertTriangle,
-  BarChart3,
   CheckCircle2,
   Download,
   FileDown,
@@ -15,6 +14,10 @@ import {
   UserX,
 } from 'lucide-react'
 import { HttpError, signedBlob, signedRequest, signedText } from './session'
+import {
+  CollectiveReportDashboard,
+  type CollectiveReport,
+} from '@/components/CollectiveReportDashboard'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { pluralize } from '@/lib/format'
@@ -110,41 +113,6 @@ type AuditEvent = {
   studentId: number | null
   details: Record<string, unknown>
   occurredAt: string
-}
-type DistributionBucket = { label: string; count: number }
-type CriterionPerformance = {
-  position: number
-  label: string
-  denominator: number
-  averagePoints: number | null
-  maxPoints: number
-  averagePercent: number | null
-}
-type StationPerformance = {
-  stationId: number
-  title: string
-  weight: number
-  expectedCount: number
-  finalizedCount: number
-  averageScore: number | null
-  minScore: number | null
-  maxScore: number | null
-  criteria: CriterionPerformance[]
-}
-type CollectiveReport = {
-  examId: number
-  examTitle: string
-  examStatus: ExamStatus
-  eligibleStudents: number
-  completeStudents: number
-  incompleteStudents: number
-  absentStudents: number
-  completionRatePercent: number
-  averageFinalScore: number | null
-  minFinalScore: number | null
-  maxFinalScore: number | null
-  distribution: DistributionBucket[]
-  stations: StationPerformance[]
 }
 
 const formatScore = (value: number | null) =>
@@ -777,101 +745,11 @@ export default function ExamResults({
       </Card>
 
       {collective && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <BarChart3 className="size-4" />
-              Relatório coletivo da prova
-            </CardTitle>
-            <CardDescription>
-              Indicadores agregados calculados exclusivamente sobre avaliações finalizadas (rascunhos e ausências não entram nas médias).
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
-                <div className="text-xs text-muted-foreground">Conclusão</div>
-                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
-                  {formatScore(collective.completionRatePercent)}%
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {collective.completeStudents} de {pluralize(collective.eligibleStudents, 'estudante', 'estudantes')}
-                </div>
-              </div>
-              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
-                <div className="text-xs text-muted-foreground">Média final</div>
-                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
-                  {formatScore(collective.averageFinalScore)}
-                </div>
-                <div className="text-xs text-muted-foreground">n = {collective.completeStudents}</div>
-              </div>
-              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
-                <div className="text-xs text-muted-foreground">Menor nota</div>
-                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
-                  {formatScore(collective.minFinalScore)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-border bg-zinc-50/70 p-3">
-                <div className="text-xs text-muted-foreground">Maior nota</div>
-                <div className="mt-1 font-mono text-lg font-semibold text-foreground">
-                  {formatScore(collective.maxFinalScore)}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Distribuição de notas finais (n = {collective.completeStudents})
-              </h3>
-              <div className="flex flex-wrap gap-2">
-                {collective.distribution.map(bucket => (
-                  <Badge key={bucket.label} variant="outline" className="font-mono text-xs">
-                    {bucket.label}: {bucket.count}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Desempenho por estação e critério
-              </h3>
-              {collective.stations.map(st => (
-                <div key={st.stationId} className="space-y-2 rounded-lg border border-border p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-foreground">
-                      {st.title} <span className="text-xs text-muted-foreground">(peso {st.weight})</span>
-                    </span>
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      <Badge variant="secondary">
-                        Finalizadas: {st.finalizedCount} / {st.expectedCount}
-                      </Badge>
-                      <Badge variant="outline" className="font-mono">
-                        Média: {formatScore(st.averageScore)}
-                      </Badge>
-                    </div>
-                  </div>
-                  {st.criteria.length > 0 && (
-                    <ul className="divide-y divide-border rounded border border-border bg-zinc-50/50 text-xs">
-                      {st.criteria.map(c => (
-                        <li key={c.position} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                          <span className="text-foreground">
-                            {c.position}. {c.label}
-                          </span>
-                          <span className="font-mono text-muted-foreground">
-                            {c.denominator > 0
-                              ? `${formatScore(c.averagePoints)} / ${formatScore(c.maxPoints)} pt (${formatScore(c.averagePercent)}% · n=${c.denominator})`
-                              : 'Sem finalizações (n=0)'}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        <CollectiveReportDashboard
+          report={collective}
+          students={view.students}
+          counts={view.counts}
+        />
       )}
 
       <Card>

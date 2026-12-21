@@ -54,6 +54,11 @@
   --brand-accent: #ad583e;
   --brand-light: #ffccb8;
   --station-action: #376357;
+  --chart-1: #23374d;
+  --chart-2: #376357;
+  --chart-3: #ad583e;
+  --chart-4: #965313;
+  --chart-5: #64748b;
   --radius: 0.625rem;
   --dashboard-navigation-clearance: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }
@@ -96,6 +101,11 @@ html:has([data-checklist-sticky-bar]) {
   --color-brand-accent: var(--brand-accent);
   --color-brand-light: var(--brand-light);
   --color-station-action: var(--station-action);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
   --color-ring: var(--ring);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

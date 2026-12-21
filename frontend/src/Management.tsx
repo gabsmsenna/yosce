@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
@@ -29,6 +30,7 @@ import {
 import { toast } from 'sonner'
 import { HttpError, signedRequest, unavailable } from './session'
 import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
+import CoordinatorDashboard from './CoordinatorDashboard'
 import ExamResults from './ExamResults'
 import type { Cohort } from './api'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -110,6 +112,7 @@ const CLINICAL_AREAS = [
 ] as const
 
 const managementSections = [
+  { label: 'Dashboard', icon: BarChart3 },
   { label: 'Estudantes', icon: GraduationCap },
   { label: 'Turmas', icon: Users },
   { label: 'Checklists', icon: FileText },
@@ -120,6 +123,10 @@ type Tab = typeof managementSections[number]['label']
 type ManagementView = Tab | 'Configurações'
 
 const sectionMeta: Record<ManagementView, { title: string; description: string }> = {
+  Dashboard: {
+    title: 'Dashboard',
+    description: 'Acompanhe o panorama das provas, compare desempenho entre turmas e explore indicadores detalhados.',
+  },
   Estudantes: {
     title: 'Estudantes',
     description: 'Cadastre estudantes, acompanhe códigos institucionais e consulte históricos individuais.',
@@ -222,7 +229,8 @@ export default function Management({
   onSessionEnded: (message: string) => void
 }) {
   const base = '/institutions/' + tenant + '/management'
-  const [tab, setTab] = useState<ManagementView>('Estudantes')
+  const [tab, setTab] = useState<ManagementView>('Dashboard')
+  const [focusedExamId, setFocusedExamId] = useState<number>()
   const [data, setData] = useState<Overview>()
   const [cohorts, setCohorts] = useState<ManagedCohort[]>([])
   const [pending, setPending] = useState(true)
@@ -403,6 +411,25 @@ export default function Management({
 
           {data && (
             <>
+              <TabsContent value="Dashboard">
+                <CoordinatorDashboard
+                  tenant={tenant}
+                  studentCount={data.students.length}
+                  cohortCount={cohorts.length}
+                  publishedChecklistCount={data.versions.length}
+                  examCohorts={data.exams.map(e => ({ id: e.id, cohortIds: e.cohortIds }))}
+                  cohorts={cohorts.map(c => ({ id: c.id, name: c.name, academicTerm: c.academicTerm }))}
+                  onOpenExam={examId => {
+                    setFocusedExamId(examId)
+                    setTab('Provas')
+                    setError('')
+                    setMessage('')
+                    window.scrollTo(0, 0)
+                  }}
+                  onSessionEnded={onSessionEnded}
+                />
+              </TabsContent>
+
               <TabsContent value="Estudantes">
                 <Students
                   tenant={tenant}
@@ -459,6 +486,8 @@ export default function Management({
                   tenant={tenant}
                   data={data}
                   cohorts={cohorts}
+                  focusedExamId={focusedExamId}
+                  onFocusedExamConsumed={() => setFocusedExamId(undefined)}
                   pending={pending}
                   save={save}
                   perform={perform}
@@ -1735,6 +1764,8 @@ function Exams({
   tenant,
   data,
   cohorts,
+  focusedExamId,
+  onFocusedExamConsumed,
   pending,
   save,
   perform,
@@ -1745,17 +1776,26 @@ function Exams({
   tenant: number
   data: Overview
   cohorts: ManagedCohort[]
+  focusedExamId?: number
+  onFocusedExamConsumed?: () => void
   onSessionEnded: (message: string) => void
   updateExam: (exam: Exam) => void
   addStation: (station: Station) => void
 }) {
   const [title, setTitle] = useState('')
-  const [examId, setExamId] = useState<number>()
+  const [examId, setExamId] = useState<number | undefined>(focusedExamId)
   const [stationTitle, setStationTitle] = useState('')
   const [version, setVersion] = useState('')
   const [weight, setWeight] = useState('1')
   const [examinerIds, setExaminerIds] = useState<number[]>([])
   const [cohortIds, setCohortIds] = useState<number[]>([])
+
+  useEffect(() => {
+    if (focusedExamId !== undefined) {
+      setExamId(focusedExamId)
+      onFocusedExamConsumed?.()
+    }
+  }, [focusedExamId, onFocusedExamConsumed])
   const exam = data.exams.find(item => item.id === examId)
   const stations = data.stations.filter(item => item.examId === examId)
   const cohortMap = new Map(cohorts.map(group => [group.id, group]))
