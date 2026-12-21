@@ -959,7 +959,7 @@ export function ChecklistEditor({
                     })}
 
                     {!isPublished && (
-                      <div>
+                      <div className="pt-1 pb-2">
                         <Button
                           type="button"
                           variant="outline"
@@ -979,7 +979,10 @@ export function ChecklistEditor({
         </Card>
 
         {!isPublished && (
-          <div className="sticky bottom-3 z-20 rounded-xl border border-accent-border bg-card px-4 py-3 sm:px-5">
+          <div
+            data-checklist-sticky-bar=""
+            className="sticky bottom-[var(--dashboard-navigation-clearance)] z-10 mt-6 rounded-xl border border-accent-border bg-card/95 px-4 py-3 shadow-md backdrop-blur-xs sm:bottom-4 sm:px-5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                 <span className="font-medium text-foreground">
@@ -1005,7 +1008,6 @@ export function ChecklistEditor({
                   type="button"
                   disabled={pending}
                   onClick={requestPublish}
-                  className="bg-station-action text-white hover:bg-station-action/90 active:bg-station-action/85"
                 >
                   <Send />
                   Publicar checklist
@@ -1031,7 +1033,6 @@ export function ChecklistEditor({
               <Button
                 disabled={pending}
                 onClick={confirmPublish}
-                className="bg-station-action text-white hover:bg-station-action/90 active:bg-station-action/85"
               >
                 <Send />
                 Confirmar publicação

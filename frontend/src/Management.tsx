@@ -1729,13 +1729,24 @@ function Exams({
     )
   }
 
-  function selectExam(id: number) {
-    setExamId(id)
+  function resetStationForm() {
     setStationTitle('')
     setVersion('')
     setWeight('1')
     setExaminerIds([])
     setCohortIds([])
+  }
+
+  function selectExam(id: number) {
+    setExamId(id)
+    resetStationForm()
+    window.scrollTo(0, 0)
+  }
+
+  function backToExams() {
+    setExamId(undefined)
+    resetStationForm()
+    window.scrollTo(0, 0)
   }
 
   function createStation(event: FormEvent) {
@@ -1751,7 +1762,7 @@ function Exams({
         }),
       created => {
         addStation(created)
-        selectExam(created.examId)
+        resetStationForm()
       },
       'Estação adicionada.',
     )
@@ -1759,244 +1770,256 @@ function Exams({
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Criar prova</CardTitle>
-          <CardDescription>
-            Novas provas iniciam em preparação para configuração de estações, avaliadores e turmas.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={createExam}>
-            <fieldset disabled={pending} className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="flex-1 space-y-2">
-                <Label htmlFor="exam-title">Título da prova</Label>
-                <Input
-                  id="exam-title"
-                  required
-                  maxLength={150}
-                  value={title}
-                  placeholder="Ex.: OSCE Clínica Médica · 2026.2"
-                  onChange={e => setTitle(e.target.value)}
-                />
-              </div>
-              <Button type="submit">
-                <Plus />
-                Criar prova
-              </Button>
-            </fieldset>
-          </form>
-        </CardContent>
-      </Card>
+      {exam ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={backToExams}
+              className="-ml-2"
+            >
+              <ArrowLeft className="size-4" />
+              Voltar para provas
+            </Button>
+          </div>
 
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-foreground">Provas da instituição</h2>
-          <Badge variant="secondary">{data.exams.length}</Badge>
-        </div>
-
-        {data.exams.length ? (
-          <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-            {data.exams.map(item => {
-              const selected = item.id === examId
-              return (
-                <li
-                  key={item.id}
-                  className={cn(
-                    'flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors duration-150',
-                    selected && 'bg-accent/50',
-                  )}
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="text-sm font-medium text-foreground">{item.title}</span>
-                    <Badge variant={examBadgeVariant[item.status]}>{examStatus[item.status]}</Badge>
-                  </div>
-                  <Button
-                    variant={selected ? 'default' : 'outline'}
-                    size="sm"
-                    disabled={pending}
-                    aria-pressed={selected}
-                    onClick={() => selectExam(item.id)}
-                  >
-                    Ver prova
-                  </Button>
-                </li>
-              )
-            })}
-          </ul>
-        ) : (
           <Card>
-            <CardContent className="py-6 text-sm text-muted-foreground">Nenhuma prova cadastrada.</CardContent>
-          </Card>
-        )}
-      </div>
-
-      {exam && (
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <CardTitle>{exam.title}</CardTitle>
-                <Badge variant={examBadgeVariant[exam.status]}>{examStatus[exam.status]}</Badge>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <CardTitle className="text-xl">{exam.title}</CardTitle>
+                  <Badge variant={examBadgeVariant[exam.status]}>{examStatus[exam.status]}</Badge>
+                </div>
+                <CardDescription>
+                  {stations.length} estação(ões) configurada(s) nesta prova.
+                </CardDescription>
               </div>
-              <CardDescription>
-                {stations.length} estação(ões) configurada(s) nesta prova.
-              </CardDescription>
-            </div>
-            {exam.status === 'PREPARATION' && stations.length > 0 && (
-              <Button
-                disabled={pending}
-                onClick={() =>
-                  void perform(
-                    () => save<Exam>(`/exams/${exam.id}/opening`, 'PUT'),
-                    updateExam,
-                    'Prova aberta para os avaliadores atribuídos.',
-                  )
-                }
-              >
-                <Play />
-                Abrir prova
-              </Button>
-            )}
-          </CardHeader>
+              {exam.status === 'PREPARATION' && stations.length > 0 && (
+                <Button
+                  disabled={pending}
+                  onClick={() =>
+                    void perform(
+                      () => save<Exam>(`/exams/${exam.id}/opening`, 'PUT'),
+                      updateExam,
+                      'Prova aberta para os avaliadores atribuídos.',
+                    )
+                  }
+                >
+                  <Play />
+                  Abrir prova
+                </Button>
+              )}
+            </CardHeader>
 
-          <CardContent className="space-y-6">
-            {stations.length ? (
-              <ul className="overflow-hidden rounded-lg border border-border divide-y divide-border">
-                {stations.map(item => (
-                  <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-                    <div>
-                      <div className="text-sm font-medium text-foreground">{item.title}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {data.versions.find(v => v.id === item.checklistId)?.title}
+            <CardContent className="space-y-6">
+              {stations.length ? (
+                <ul className="overflow-hidden rounded-lg border border-border divide-y divide-border">
+                  {stations.map(item => (
+                    <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+                      <div>
+                        <div className="text-sm font-medium text-foreground">{item.title}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {data.versions.find(v => v.id === item.checklistId)?.title}
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <Badge variant="outline">
-                        <Users className="size-3" />
-                        {item.examinerCount} avaliador(es)
-                      </Badge>
-                      {item.cohortIds.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         <Badge variant="outline">
-                          <BookOpen className="size-3" />
-                          {item.cohortIds
-                            .map(id => cohortMap.get(id)?.name)
-                            .filter(Boolean)
-                            .join(', ') || `${item.cohortIds.length} turma(s)`}
+                          <Users className="size-3" />
+                          {item.examinerCount} avaliador(es)
                         </Badge>
-                      )}
-                      <Badge variant="outline">{item.studentCount} estudante(s)</Badge>
-                      <Badge variant="secondary">Peso {item.weight}</Badge>
+                        {item.cohortIds.length > 0 && (
+                          <Badge variant="outline">
+                            <BookOpen className="size-3" />
+                            {item.cohortIds
+                              .map(id => cohortMap.get(id)?.name)
+                              .filter(Boolean)
+                              .join(', ') || `${item.cohortIds.length} turma(s)`}
+                          </Badge>
+                        )}
+                        <Badge variant="outline">{item.studentCount} estudante(s)</Badge>
+                        <Badge variant="secondary">Peso {item.weight}</Badge>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">Nenhuma estação adicionada.</p>
+              )}
+
+              {exam.status === 'PREPARATION' && (
+                <>
+                  <Separator />
+                  <div className="space-y-4">
+                    <h3 className="text-sm font-semibold text-foreground">Adicionar estação</h3>
+                    <form onSubmit={createStation}>
+                      <fieldset disabled={pending} className="space-y-5">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_1fr_140px]">
+                          <div className="space-y-2">
+                            <Label htmlFor="station-title">Nome da estação</Label>
+                            <Input
+                              id="station-title"
+                              required
+                              maxLength={150}
+                              value={stationTitle}
+                              placeholder="Ex.: Exame cardiovascular"
+                              onChange={e => setStationTitle(e.target.value)}
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <Label htmlFor="station-checklist">Checklist publicado</Label>
+                            <Select value={version} onValueChange={setVersion} disabled={pending}>
+                              <SelectTrigger id="station-checklist">
+                                <SelectValue placeholder="Selecione uma versão" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {data.versions.map(item => (
+                                  <SelectItem key={item.id} value={String(item.id)}>
+                                    {item.title} · versão {item.version}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-2">
+                            <Label htmlFor="station-weight">Peso da estação</Label>
+                            <Input
+                              id="station-weight"
+                              required
+                              type="number"
+                              min="0.01"
+                              max="9999.99"
+                              step="0.01"
+                              value={weight}
+                              onChange={e => setWeight(e.target.value)}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                          <Assignments
+                            title="Avaliadores"
+                            items={data.examiners.map(item => ({ id: item.id, name: item.name }))}
+                            selected={examinerIds}
+                            setSelected={setExaminerIds}
+                          />
+                          <Assignments
+                            title="Turmas elegíveis"
+                            items={cohorts.map(group => ({
+                              id: group.id,
+                              name: group.code ? `${group.name} (${group.code})` : group.name,
+                              meta:
+                                group.studentIds.length > 0
+                                  ? `${group.academicTerm} · ${group.coursePeriod}º per. · ${group.studentIds.length} ${group.studentIds.length === 1 ? 'est.' : 'est.'}`
+                                  : `${group.academicTerm} · Sem estudantes`,
+                              disabled: group.studentIds.length === 0,
+                            }))}
+                            selected={cohortIds}
+                            setSelected={setCohortIds}
+                            emptyMessage="Nenhuma turma cadastrada. Crie uma turma na aba Turmas antes de configurar a estação."
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <p className="text-xs text-muted-foreground">
+                            {cohortIds.length > 0
+                              ? `${cohortIds.length} turma(s) selecionada(s) · ${selectedUniqueStudents} estudante(s) único(s) elegível(is) nesta estação.`
+                              : 'Selecione uma ou mais turmas com estudantes vinculados.'}
+                          </p>
+                          <Button type="submit" disabled={!version || !examinerIds.length || !cohortIds.length}>
+                            <Plus />
+                            Adicionar estação
+                          </Button>
+                        </div>
+                      </fieldset>
+                    </form>
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          {exam.status !== 'PREPARATION' && (
+            <ExamResults
+              tenant={tenant}
+              exam={exam}
+              onExamUpdated={updateExam}
+              onSessionEnded={onSessionEnded}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle>Criar prova</CardTitle>
+              <CardDescription>
+                Novas provas iniciam em preparação para configuração de estações, avaliadores e turmas.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={createExam}>
+                <fieldset disabled={pending} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="flex-1 space-y-2">
+                    <Label htmlFor="exam-title">Título da prova</Label>
+                    <Input
+                      id="exam-title"
+                      required
+                      maxLength={150}
+                      value={title}
+                      placeholder="Ex.: OSCE Clínica Médica · 2026.2"
+                      onChange={e => setTitle(e.target.value)}
+                    />
+                  </div>
+                  <Button type="submit">
+                    <Plus />
+                    Criar prova
+                  </Button>
+                </fieldset>
+              </form>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-foreground">Provas da instituição</h2>
+              <Badge variant="secondary">{data.exams.length}</Badge>
+            </div>
+
+            {data.exams.length ? (
+              <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
+                {data.exams.map(item => (
+                  <li
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/35"
+                  >
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="text-sm font-medium text-foreground">{item.title}</span>
+                      <Badge variant={examBadgeVariant[item.status]}>{examStatus[item.status]}</Badge>
                     </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={pending}
+                      onClick={() => selectExam(item.id)}
+                    >
+                      Ver prova
+                      <ChevronRight className="size-3.5" />
+                    </Button>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="text-sm text-muted-foreground">Nenhuma estação adicionada.</p>
+              <Card>
+                <CardContent className="py-6 text-sm text-muted-foreground">Nenhuma prova cadastrada.</CardContent>
+              </Card>
             )}
-
-            {exam.status === 'PREPARATION' && (
-              <>
-                <Separator />
-                <div className="space-y-4">
-                  <h3 className="text-sm font-semibold text-foreground">Adicionar estação</h3>
-                  <form onSubmit={createStation}>
-                    <fieldset disabled={pending} className="space-y-5">
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_1fr_140px]">
-                        <div className="space-y-2">
-                          <Label htmlFor="station-title">Nome da estação</Label>
-                          <Input
-                            id="station-title"
-                            required
-                            maxLength={150}
-                            value={stationTitle}
-                            placeholder="Ex.: Exame cardiovascular"
-                            onChange={e => setStationTitle(e.target.value)}
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label htmlFor="station-checklist">Checklist publicado</Label>
-                          <Select value={version} onValueChange={setVersion} disabled={pending}>
-                            <SelectTrigger id="station-checklist">
-                              <SelectValue placeholder="Selecione uma versão" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {data.versions.map(item => (
-                                <SelectItem key={item.id} value={String(item.id)}>
-                                  {item.title} · versão {item.version}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        <div className="space-y-2">
-                          <Label htmlFor="station-weight">Peso da estação</Label>
-                          <Input
-                            id="station-weight"
-                            required
-                            type="number"
-                            min="0.01"
-                            max="9999.99"
-                            step="0.01"
-                            value={weight}
-                            onChange={e => setWeight(e.target.value)}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                        <Assignments
-                          title="Avaliadores"
-                          items={data.examiners.map(item => ({ id: item.id, name: item.name }))}
-                          selected={examinerIds}
-                          setSelected={setExaminerIds}
-                        />
-                        <Assignments
-                          title="Turmas elegíveis"
-                          items={cohorts.map(group => ({
-                            id: group.id,
-                            name: group.code ? `${group.name} (${group.code})` : group.name,
-                            meta:
-                              group.studentIds.length > 0
-                                ? `${group.academicTerm} · ${group.coursePeriod}º per. · ${group.studentIds.length} ${group.studentIds.length === 1 ? 'est.' : 'est.'}`
-                                : `${group.academicTerm} · Sem estudantes`,
-                            disabled: group.studentIds.length === 0,
-                          }))}
-                          selected={cohortIds}
-                          setSelected={setCohortIds}
-                          emptyMessage="Nenhuma turma cadastrada. Crie uma turma na aba Turmas antes de configurar a estação."
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="text-xs text-muted-foreground">
-                          {cohortIds.length > 0
-                            ? `${cohortIds.length} turma(s) selecionada(s) · ${selectedUniqueStudents} estudante(s) único(s) elegível(is) nesta estação.`
-                            : 'Selecione uma ou mais turmas com estudantes vinculados.'}
-                        </p>
-                        <Button type="submit" disabled={!version || !examinerIds.length || !cohortIds.length}>
-                          <Plus />
-                          Adicionar estação
-                        </Button>
-                      </div>
-                    </fieldset>
-                  </form>
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
-      {exam && exam.status !== 'PREPARATION' && (
-        <ExamResults
-          tenant={tenant}
-          exam={exam}
-          onExamUpdated={updateExam}
-          onSessionEnded={onSessionEnded}
-        />
+          </div>
+        </>
       )}
     </div>
   )

@@ -84,11 +84,36 @@ it('mantém o título após falha de criação e só exibe a prova depois de sal
   expect(screen.queryByRole('button', { name: 'Ver prova' })).not.toBeInTheDocument()
 
   await user.click(create)
-  const exam = await screen.findByRole('listitem')
-  expect(within(exam).getByText(title)).toBeVisible()
-  expect(input).toHaveValue('')
+  expect(await screen.findByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+  expect(screen.getByText(title)).toBeVisible()
+  expect(screen.queryByLabelText('Título da prova')).not.toBeInTheDocument()
   expect(request).toHaveBeenLastCalledWith(base + '/exams', 'POST', { title })
   expect(screen.queryByRole('button', { name: 'Abrir prova' })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
+  const exam = await screen.findByRole('listitem')
+  expect(within(exam).getByText(title)).toBeVisible()
+  expect(screen.getByLabelText('Título da prova')).toHaveValue('')
+})
+
+it('abre Ver prova em subvisão dedicada no topo da tela e permite voltar à lista', async () => {
+  const exam = { id: 17, title: 'Prova prática', status: 'PREPARATION' }
+  request.mockResolvedValueOnce({ ...overview, exams: [exam] }).mockResolvedValueOnce([])
+  const { user } = renderManagement()
+  expect(await screen.findByLabelText('Matrícula', { exact: true })).toBeEnabled()
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+
+  expect(screen.getByLabelText('Título da prova')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Ver prova' }))
+
+  expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
+  expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+  expect(screen.queryByLabelText('Título da prova')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Ver prova' })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
+  expect(screen.getByLabelText('Título da prova')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Ver prova' })).toBeVisible()
 })
 
 it('exige checklist e vínculos e conta estudantes únicos ao configurar a estação', async () => {

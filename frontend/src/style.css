@@ -58,9 +58,17 @@
   --dashboard-navigation-clearance: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }
 
+html:has([data-checklist-sticky-bar]) {
+  scroll-padding-bottom: 7.5rem;
+}
+
 @media (width < 40rem) {
   html:has(.header-navigation) {
     scroll-padding-bottom: var(--dashboard-navigation-clearance);
+  }
+
+  html:has([data-checklist-sticky-bar]) {
+    scroll-padding-bottom: calc(7.5rem + var(--dashboard-navigation-clearance));
   }
 }
 

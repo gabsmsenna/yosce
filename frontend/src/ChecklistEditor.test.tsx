@@ -335,4 +335,22 @@ describe('ChecklistEditor', () => {
     expect(screen.queryByRole('button', { name: /Publicar checklist/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Salvar rascunho' })).not.toBeInTheDocument()
   })
+
+  it('alinha Publicar checklist ao token primário e protege a barra sticky contra sobreposição', async () => {
+    const { user } = renderEditor()
+
+    await user.click(screen.getByRole('button', { name: /Editar rascunho/i }))
+    const publishButton = screen.getByRole('button', { name: /Publicar checklist/i })
+    expect(publishButton).toHaveClass('bg-primary')
+    expect(publishButton).not.toHaveClass('bg-station-action')
+
+    const stickyBar = publishButton.closest('[data-checklist-sticky-bar]')
+    expect(stickyBar).toBeInTheDocument()
+
+    await user.click(publishButton)
+    const dialog = screen.getByRole('dialog', { name: 'Publicar checklist' })
+    const confirmButton = within(dialog).getByRole('button', { name: /Confirmar publicação/i })
+    expect(confirmButton).toHaveClass('bg-primary')
+    expect(confirmButton).not.toHaveClass('bg-station-action')
+  })
 })
