@@ -2218,6 +2218,48 @@ components:
           - OPEN
           - CLOSED
           - PUBLISHED
+    ExamAssessmentSummary:
+      type: object
+      required:
+      - expected
+      - finalized
+      - absent
+      - cancelled
+      properties:
+        expected:
+          type: integer
+          minimum: 0
+          description: Total de pares elegíveis (estação × estudante) previstos na prova.
+        finalized:
+          type: integer
+          minimum: 0
+          description: Avaliações finalizadas.
+        absent:
+          type: integer
+          minimum: 0
+          description: Ocorrências de ausência registradas para pares sem avaliação finalizada.
+        cancelled:
+          type: integer
+          minimum: 0
+          description: Ocorrências de cancelamento registradas para pares sem avaliação finalizada.
+    LatestPublication:
+      type: object
+      required:
+      - version
+      - publishedAt
+      - revokedAt
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        publishedAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
     ConfiguredExam:
       allOf:
       - $ref: '#/components/schemas/ManagedExam'
@@ -2225,6 +2267,9 @@ components:
         required:
         - cohortIds
         - studentCount
+        - stationCount
+        - assessments
+        - latestPublication
         properties:
           cohortIds:
             type: array
@@ -2235,6 +2280,17 @@ components:
             type: integer
             minimum: 0
             description: Estudantes distintos das turmas em preparação ou da lista congelada após a abertura.
+          stationCount:
+            type: integer
+            minimum: 0
+            description: Quantidade de estações configuradas na prova.
+          assessments:
+            $ref: '#/components/schemas/ExamAssessmentSummary'
+          latestPublication:
+            oneOf:
+            - $ref: '#/components/schemas/LatestPublication'
+            - type: 'null'
+            description: Publicação mais recente dos resultados da prova, ou null se nunca publicada.
     StationInput:
       type: object
       required:

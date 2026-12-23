@@ -2,6 +2,7 @@ package br.com.easyosce.management;
 
 import java.math.BigDecimal;
 import java.security.SecureRandom;
+import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -36,7 +37,10 @@ class ExamManagement {
     record Version(long id, String title, int version) {}
     record ExamInput(String title, List<Long> cohortIds) {}
     record Exam(long id, String title, String status) {}
-    record ConfiguredExam(long id, String title, String status, List<Long> cohortIds, int studentCount) {}
+    record ExamAssessmentSummary(int expected, int finalized, int absent, int cancelled) {}
+    record LatestPublication(int version, OffsetDateTime publishedAt, OffsetDateTime revokedAt) {}
+    record ConfiguredExam(long id, String title, String status, List<Long> cohortIds, int studentCount,
+                          int stationCount, ExamAssessmentSummary assessments, LatestPublication latestPublication) {}
     record StationInput(String title, Long checklistId, BigDecimal weight, List<Long> examinerIds) {}
     record Station(long id, long examId, String title, long checklistId, BigDecimal weight, int examinerCount, int studentCount) {}
     record Overview(List<Student> students, List<Examiner> examiners, List<Draft> drafts,
@@ -54,8 +58,39 @@ class ExamManagement {
                 select count(distinct ss.student_id) from station s
                 join station_student ss on (ss.tenant_id, ss.station_id) = (s.tenant_id, s.id)
                 where (s.tenant_id, s.exam_id) = (e.tenant_id, e.id)
-            ) end as student_count
-        from exam e where e.tenant_id = ?
+            ) end as student_count,
+            (select count(*) from station s
+                where (s.tenant_id, s.exam_id) = (e.tenant_id, e.id)) as station_count,
+            coalesce(summary.expected, 0) as expected_assessments,
+            coalesce(summary.finalized, 0) as finalized_assessments,
+            coalesce(summary.absent, 0) as absent_assessments,
+            coalesce(summary.cancelled, 0) as cancelled_assessments,
+            pub.version as latest_publication_version,
+            pub.published_at as latest_publication_published_at,
+            pub.revoked_at as latest_publication_revoked_at
+        from exam e
+        left join lateral (
+            select
+                count(*) as expected,
+                count(*) filter (where a.finalized_at is not null) as finalized,
+                count(*) filter (where a.finalized_at is null and o.kind = 'ABSENT') as absent,
+                count(*) filter (where a.finalized_at is null and o.kind = 'CANCELLED') as cancelled
+            from station s
+            join station_student ss on (ss.tenant_id, ss.station_id) = (s.tenant_id, s.id)
+            left join assessment a
+                on (a.tenant_id, a.station_id, a.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            left join station_student_occurrence o
+                on (o.tenant_id, o.station_id, o.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            where (s.tenant_id, s.exam_id) = (e.tenant_id, e.id)
+        ) summary on true
+        left join lateral (
+            select p.version, p.published_at, p.revoked_at
+            from exam_publication p
+            where (p.tenant_id, p.exam_id) = (e.tenant_id, e.id)
+            order by p.version desc
+            limit 1
+        ) pub on true
+        where e.tenant_id = ?
         """;
 
     Overview overview(long tenant) {
@@ -236,8 +271,27 @@ class ExamManagement {
     }
 
     private ConfiguredExam readConfiguredExam(java.sql.ResultSet row, int index) throws java.sql.SQLException {
-        return new ConfiguredExam(row.getLong("id"), row.getString("title"), row.getString("status"),
-            List.of((Long[]) row.getArray("cohort_ids").getArray()), row.getInt("student_count"));
+        Integer latestVersion = row.getObject("latest_publication_version", Integer.class);
+        LatestPublication latestPublication = latestVersion == null ? null : new LatestPublication(
+            latestVersion,
+            row.getObject("latest_publication_published_at", OffsetDateTime.class),
+            row.getObject("latest_publication_revoked_at", OffsetDateTime.class)
+        );
+        return new ConfiguredExam(
+            row.getLong("id"),
+            row.getString("title"),
+            row.getString("status"),
+            List.of((Long[]) row.getArray("cohort_ids").getArray()),
+            row.getInt("student_count"),
+            row.getInt("station_count"),
+            new ExamAssessmentSummary(
+                row.getInt("expected_assessments"),
+                row.getInt("finalized_assessments"),
+                row.getInt("absent_assessments"),
+                row.getInt("cancelled_assessments")
+            ),
+            latestPublication
+        );
     }
 
     private Draft draftForUpdate(long tenant, long id) {

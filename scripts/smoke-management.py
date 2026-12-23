@@ -95,6 +95,9 @@ def main():
         assert not any(row["title"] == tag for row in coordinator.request(management)[0]["exams"])
         exam, _ = coordinator.request(exams_path, "POST", {"title": tag, "cohortIds": [cohort["id"]]})
         assert exam["cohortIds"] == [cohort["id"]] and exam["studentCount"] == 1
+        assert exam["stationCount"] == 0
+        assert exam["assessments"] == {"expected": 0, "finalized": 0, "absent": 0, "cancelled": 0}
+        assert exam["latestPublication"] is None
         exam_path = f"{management}/exams/{exam['id']}"
         coordinator.request(exam_path + "/opening", "PUT", expected=422)
         config = {"title": tag, "checklistId": published["publishedVersionId"], "weight": 1,
@@ -115,7 +118,11 @@ def main():
         identification = {"code": student["code"]}
         evaluator.request(station_path + "/eligible-students", expected=409)
         evaluator.request(station_path + "/eligible-student", "POST", identification, expected=409)
-        coordinator.request(exam_path + "/opening", "PUT")
+        opened_exam, _ = coordinator.request(exam_path + "/opening", "PUT")
+        assert opened_exam["status"] == "OPEN"
+        assert opened_exam["stationCount"] == 1
+        assert opened_exam["assessments"] == {"expected": 1, "finalized": 0, "absent": 0, "cancelled": 0}
+        assert opened_exam["latestPublication"] is None
         coordinator.request(exam_path + "/stations", "POST", config, expected=409)
         visitor.request(station_path + "/eligible-student", "POST", identification, expected=404)
         matched, _ = evaluator.request(station_path + "/eligible-student", "POST", identification)

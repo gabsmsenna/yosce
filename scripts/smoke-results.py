@@ -168,6 +168,12 @@ def main():
         assert len(published_v1["publications"]) == 1
         assert published_v1["publications"][0]["version"] == 1
         assert published_v1["publications"][0]["revokedAt"] is None
+        overview_v1 = next(row for row in coordinator.request(management)[0]["exams"] if row["id"] == exam["id"])
+        assert overview_v1["stationCount"] == 2
+        assert overview_v1["assessments"] == {"expected": 8, "finalized": 4, "absent": 2, "cancelled": 1}
+        assert overview_v1["latestPublication"]["version"] == 1
+        assert overview_v1["latestPublication"]["publishedAt"] is not None
+        assert overview_v1["latestPublication"]["revokedAt"] is None
 
         # Repeating publication must return the current version without a new snapshot.
         assert coordinator.request(exam_path + "/publications", "POST")[0] == published_v1
@@ -194,6 +200,10 @@ def main():
         assert after_rect["exam"]["status"] == "CLOSED"
         assert after_rect["needsRepublication"] is True
         assert after_rect["publications"][0]["revokedAt"] is not None
+        overview_rect = next(row for row in coordinator.request(management)[0]["exams"] if row["id"] == exam["id"])
+        assert overview_rect["status"] == "CLOSED"
+        assert overview_rect["latestPublication"]["version"] == 1
+        assert overview_rect["latestPublication"]["revokedAt"] is not None
         by_student_after = {s["studentId"]: s for s in after_rect["students"]}
         assert by_student_after[student_ok["id"]]["finalScore"] == 9.33
         collective, _ = coordinator.request(exam_path + "/collective-report")
@@ -205,6 +215,10 @@ def main():
         assert published_v2["needsRepublication"] is False
         assert published_v2["publications"][0]["version"] == 2
         assert published_v2["publications"][0]["revokedAt"] is None
+        overview_v2 = next(row for row in coordinator.request(management)[0]["exams"] if row["id"] == exam["id"])
+        assert overview_v2["status"] == "PUBLISHED"
+        assert overview_v2["latestPublication"]["version"] == 2
+        assert overview_v2["latestPublication"]["revokedAt"] is None
 
         # 9. Export CSV and verify formula-injection neutralization and empty pending cells
         from urllib.request import Request
