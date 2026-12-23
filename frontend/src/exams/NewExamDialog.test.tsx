@@ -126,4 +126,25 @@ describe('NewExamDialog', () => {
     expect(screen.queryByRole('dialog', { name: 'Nova prova' })).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
   })
+
+  it('mantem o texto de apoio com largura total abaixo do titulo com botao fechar', () => {
+    render(
+      <NewExamDialog
+        open
+        onOpenChange={vi.fn()}
+        cohorts={cohorts}
+        pending={false}
+        onCreate={vi.fn().mockResolvedValue(true)}
+      />,
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Nova prova' })
+    const title = within(dialog).getByRole('heading', { name: 'Nova prova' })
+    const description = within(dialog).getByText(/Os estudantes das turmas selecionadas serão elegíveis/)
+
+    expect(title).toHaveClass('pr-10')
+    expect(title.parentElement).toHaveClass('pr-0')
+    expect(title.parentElement).not.toHaveClass('pr-8')
+    expect(description).not.toHaveClass('pr-8')
+  })
 })

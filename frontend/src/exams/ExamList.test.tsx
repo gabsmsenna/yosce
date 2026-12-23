@@ -138,10 +138,44 @@ describe('ExamList', () => {
     const rowButton = screen.getByRole('button', {
       name: 'OSCE Urgência — Em preparação — Abrir prova',
     })
-    expect(within(rowButton).getByTitle('Turma Clínica A, Turma Pediatria B · 1 estação')).toBeVisible()
+    const metadata = within(rowButton).getByTitle('Turma Clínica A, Turma Pediatria B · 1 estação')
+    expect(metadata).toBeVisible()
+    expect(metadata).toHaveClass('inline-flex', 'max-w-full')
+    expect(within(rowButton).getByText('Turma Clínica A, Turma Pediatria B')).toHaveClass('min-w-0', 'truncate')
     expect(within(rowButton).getByText('1 estação')).toHaveClass('shrink-0')
     expect(within(rowButton).getByText('Pronta para abrir')).toBeVisible()
     expect(within(rowButton).getByText('3 estudantes elegíveis')).toBeInTheDocument()
+  })
+
+  it('aplica estilos mobile corretos nas pilulas de filtro ativa e inativas', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <StatefulExamList
+        exams={[
+          makeExam({ id: 1, title: 'OSCE Clínica', status: 'PREPARATION' }),
+          makeExam({ id: 2, title: 'OSCE Pediatria', status: 'OPEN' }),
+        ]}
+        cohorts={cohorts}
+        onSelectExam={vi.fn()}
+        onOpenNewExam={vi.fn()}
+      />,
+    )
+
+    const allPill = screen.getByRole('button', { name: /Todas\s*2/i })
+    const openPill = screen.getByRole('button', { name: /Abertas\s*1/i })
+
+    expect(allPill).toHaveAttribute('aria-pressed', 'true')
+    expect(allPill).toHaveClass('border', 'border-[#23374D]', 'bg-[#23374D]', 'text-white')
+    expect(openPill).toHaveAttribute('aria-pressed', 'false')
+    expect(openPill).toHaveClass('border', 'border-[#D6DFE3]', 'bg-card', 'text-[#49606E]')
+
+    await user.click(openPill)
+
+    expect(openPill).toHaveAttribute('aria-pressed', 'true')
+    expect(openPill).toHaveClass('border', 'border-[#23374D]', 'bg-[#23374D]', 'text-white')
+    expect(allPill).toHaveAttribute('aria-pressed', 'false')
+    expect(allPill).toHaveClass('border', 'border-[#D6DFE3]', 'bg-card', 'text-[#49606E]')
   })
 
   it('exibe os tres estados vazios: sem provas, filtro vazio e busca sem resultado', async () => {

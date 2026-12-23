@@ -248,6 +248,10 @@ it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar'
   expect(await screen.findByText('Provas configuradas')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
 
+  const main = document.querySelector('main')
+  expect(main).toHaveClass('pt-6')
+  expect(screen.getByRole('tabpanel', { name: 'Provas' })).toHaveClass('mt-0')
+
   const prepFilter = screen.getByRole('button', { name: /Em preparação\s*1/i })
   await user.click(prepFilter)
   const search = screen.getByLabelText('Buscar prova ou turma')
@@ -258,6 +262,8 @@ it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar'
 
   await user.click(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' }))
   expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+  expect(main).toHaveClass('pt-8')
+  expect(screen.getByRole('tabpanel', { name: 'Provas' })).toHaveClass('mt-6')
 
   await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
   expect(await screen.findByRole('button', { name: /Em preparação\s*1/i })).toHaveAttribute('aria-pressed', 'true')

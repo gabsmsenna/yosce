@@ -482,7 +482,7 @@ export default function Management({
                 />
               </TabsContent>
 
-              <TabsContent value="Provas">
+              <TabsContent value="Provas" className={showingExamList ? 'mt-0' : undefined}>
                 <Exams
                   tenant={tenant}
                   data={data}

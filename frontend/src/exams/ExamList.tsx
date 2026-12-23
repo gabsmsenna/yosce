@@ -79,7 +79,7 @@ export function ExamList({
                   aria-pressed={active}
                   onClick={() => onFilterChange(option.value)}
                   className={cn(
-                    'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors sm:min-h-9 sm:rounded-[8px] sm:px-3 sm:text-[13px]',
+                    'inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors sm:min-h-9 sm:rounded-[8px] sm:px-3 sm:text-[13px]',
                     active
                       ? 'border border-[#23374D] bg-[#23374D] text-white sm:border-transparent sm:bg-white sm:text-[#182632] sm:shadow-xs'
                       : 'border border-[#D6DFE3] bg-card text-[#49606E] hover:text-[#182632] sm:border-transparent sm:bg-transparent',
@@ -223,7 +223,7 @@ export function ExamList({
                     </div>
                     <div
                       title={row.metadataText}
-                      className="flex min-w-0 items-center gap-1 text-xs text-[#49606E]"
+                      className="inline-flex max-w-full items-center gap-1 text-xs text-[#49606E]"
                     >
                       {row.cohortsText && (
                         <>

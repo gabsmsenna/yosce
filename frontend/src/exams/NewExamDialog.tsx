@@ -124,8 +124,8 @@ export function NewExamDialog({
         }}
         className="flex flex-col gap-5 sm:max-w-[560px] sm:rounded-[14px] max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:overflow-x-hidden max-sm:rounded-none max-sm:border-0 max-sm:px-5 max-sm:pb-5 max-sm:pt-[max(1.25rem,env(safe-area-inset-top))]"
       >
-        <DialogHeader className="space-y-1.5">
-          <DialogTitle className="text-[20px] font-semibold leading-7 text-[#182632]">
+        <DialogHeader className="space-y-1.5 pr-0">
+          <DialogTitle className="pr-10 text-[20px] font-semibold leading-7 text-[#182632]">
             Nova prova
           </DialogTitle>
           <DialogDescription className="text-sm leading-relaxed text-[#49606E]">
