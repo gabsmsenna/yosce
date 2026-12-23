@@ -41,6 +41,7 @@ async function prepareExam(origin: string, { open = false, withPeer = false } = 
     if (open) await write('/exams/' + exam.id + '/opening', 'PUT')
     return {
       examTitle: String(exam.title), studentName: String(student.name), stationTitle: String(station.title),
+      cohortName: String(cohort.name),
       peerName: peer?.name as string | undefined,
     }
   } finally {
@@ -77,7 +78,7 @@ test('abre a prova, retoma a avaliação offline e publica a nota confirmada', a
     const coordinator = await coordination.newPage()
     await signIn(coordinator, 'coordenador@example.test')
     await coordinator.getByRole('tab', { name: 'Provas' }).click()
-    await coordinator.getByRole('listitem').filter({ hasText: examTitle }).getByRole('button', { name: 'Ver prova' }).click()
+    await coordinator.getByRole('button', { name: new RegExp(`^${examTitle} — Em preparação — Abrir prova$`) }).click()
     await coordinator.getByRole('button', { name: 'Abrir prova' }).click()
     await expect(coordinator.getByRole('button', { name: 'Encerrar prova' })).toBeVisible()
 
@@ -122,7 +123,7 @@ test('abre a prova, retoma a avaliação offline e publica a nota confirmada', a
     await expect(page.getByText('Orientação de retorno pendente.')).toBeVisible()
 
     await coordinator.getByRole('button', { name: 'Atualizar', exact: true }).click()
-    await expect(coordinator.getByText('Finalizadas: 1', { exact: true })).toBeVisible()
+    await expect(coordinator.getByText('Finalizadas: 1', { exact: true }).first()).toBeVisible()
     await coordinator.getByRole('button', { name: 'Encerrar prova' }).click()
     await coordinator.getByRole('button', { name: 'Confirmar encerramento' }).click()
     await coordinator.getByRole('button', { name: 'Publicar resultados' }).click()
@@ -247,5 +248,37 @@ test('bloqueia a edição ao expirar o acesso offline e recupera a resposta ao r
   await captureCoverage(page)
   await page.reload()
   await expect(criterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
+  await captureCoverage(page)
+})
+
+test('cria prova pelo dialogo Nova prova e filtra na lista de provas', async ({ page, baseURL }) => {
+  const { cohortName } = await prepareExam(baseURL!)
+  const newTitle = 'Prova Dialogo E2E ' + randomUUID().slice(0, 6)
+
+  await signIn(page, 'coordenador@example.test')
+  await page.getByRole('tab', { name: 'Provas' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+  await expect(page.getByLabel('Título da prova')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Nova prova' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Nova prova' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('Título da prova')).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Criar e configurar estações' })).toBeDisabled()
+
+  await dialog.getByLabel('Título da prova').fill(newTitle)
+  await dialog.getByText(cohortName).click()
+  await expect(dialog.getByRole('button', { name: 'Criar e configurar estações' })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Criar e configurar estações' }).click()
+
+  await expect(page.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+  await expect(page.getByText(newTitle)).toBeVisible()
+  await page.getByRole('button', { name: 'Voltar para provas' }).click()
+
+  await page.getByLabel('Buscar prova ou turma').fill(newTitle)
+  const createdRow = page.getByRole('button', {
+    name: `${newTitle} — Em preparação — Adicionar estação`,
+  })
+  await expect(createdRow).toBeVisible()
   await captureCoverage(page)
 })

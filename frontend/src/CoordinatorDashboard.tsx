@@ -29,8 +29,8 @@ import {
   type ReconciliationSummary,
 } from '@/components/CollectiveReportDashboard'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ExamStatusBadge } from '@/exams/examStatus'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Label } from '@/components/ui/label'
@@ -87,20 +87,6 @@ type CohortOption = {
 type ExamResultsSnippet = {
   counts: ReconciliationSummary
   students: CollectiveStudentSummary[]
-}
-
-const STATUS_LABELS: Record<ExamStatus, string> = {
-  PREPARATION: 'Em preparação',
-  OPEN: 'Aberta',
-  CLOSED: 'Encerrada',
-  PUBLISHED: 'Publicada',
-}
-
-const STATUS_BADGE_VARIANT: Record<ExamStatus, 'secondary' | 'warning' | 'neutral' | 'success'> = {
-  PREPARATION: 'secondary',
-  OPEN: 'warning',
-  CLOSED: 'neutral',
-  PUBLISHED: 'success',
 }
 
 const BUCKET_COLORS = ['#a83b2d', '#ad583e', '#965313', '#23374d', '#376357'] as const
@@ -561,9 +547,7 @@ export default function CoordinatorDashboard({
                           >
                             <div className="flex items-start justify-between gap-2">
                               <span className="text-sm font-medium text-foreground">{exam.title}</span>
-                              <Badge variant={STATUS_BADGE_VARIANT[exam.status]} className="shrink-0">
-                                {STATUS_LABELS[exam.status]}
-                              </Badge>
+                              <ExamStatusBadge status={exam.status} className="shrink-0" />
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                               <span>
