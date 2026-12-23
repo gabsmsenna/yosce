@@ -28,10 +28,11 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     showCloseButton?: boolean
     disableClose?: boolean
+    overlayClassName?: string
   }
->(({ className, children, showCloseButton = true, disableClose = false, ...props }, ref) => (
+>(({ className, children, showCloseButton = true, disableClose = false, overlayClassName, ...props }, ref) => (
   <DialogPortal>
-    <DialogOverlay />
+    <DialogOverlay className={overlayClassName} />
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
@@ -45,7 +46,7 @@ const DialogContent = React.forwardRef<
         <DialogPrimitive.Close
           aria-label="Fechar"
           disabled={disableClose}
-          className="absolute right-4 top-4 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50"
+          className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 sm:right-4 sm:top-4 sm:size-9"
         >
           <X className="size-4" />
         </DialogPrimitive.Close>
