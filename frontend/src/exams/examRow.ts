@@ -19,9 +19,13 @@ export type ExamProgressBar = {
 export type DerivedExamRow = {
   exam: ConfiguredExam
   statusLabel: string
+  cohortsText: string
+  stationsText: string
   metadataText: string
+  progressPrimary: string
+  progressSecondary: string | null
   progressText: string
-  progressTone: 'default' | 'warning' | 'muted'
+  progressTone: 'default' | 'warning'
   progressBar: ExamProgressBar | null
   nextStep: string
   nextStepTone: 'default' | 'action' | 'muted'
@@ -70,14 +74,14 @@ export function deriveExamRow(exam: ConfiguredExam, cohorts: ExamRowCohort[]): D
     .map(id => cohortMap.get(id)?.name)
     .filter((name): name is string => Boolean(name))
 
+  const cohortsText = cohortNames.join(', ')
   const stationsText = pluralize(exam.stationCount, 'estação', 'estações')
-  const metadataText = cohortNames.length > 0
-    ? `${cohortNames.join(', ')} · ${stationsText}`
-    : stationsText
+  const metadataText = cohortsText ? `${cohortsText} · ${stationsText}` : stationsText
 
   const statusLabel = EXAM_STATUS_META[exam.status].label
 
-  let progressText: string
+  let progressPrimary: string
+  let progressSecondary: string | null = null
   let progressTone: DerivedExamRow['progressTone'] = 'default'
   let progressBar: ExamProgressBar | null = null
   let nextStep: string
@@ -86,11 +90,13 @@ export function deriveExamRow(exam: ConfiguredExam, cohorts: ExamRowCohort[]): D
 
   if (exam.status === 'PREPARATION') {
     if (exam.stationCount === 0) {
-      progressText = 'Falta configurar · 0 estações'
+      progressPrimary = 'Falta configurar'
+      progressSecondary = '0 estações'
       progressTone = 'warning'
       nextStep = 'Adicionar estação'
     } else {
-      progressText = `Pronta para abrir · ${pluralize(exam.studentCount, 'estudante elegível', 'estudantes elegíveis')}`
+      progressPrimary = 'Pronta para abrir'
+      progressSecondary = pluralize(exam.studentCount, 'estudante elegível', 'estudantes elegíveis')
       nextStep = 'Abrir prova'
     }
   } else if (exam.status === 'OPEN') {
@@ -102,35 +108,45 @@ export function deriveExamRow(exam: ConfiguredExam, cohorts: ExamRowCohort[]): D
     progressBar = { value: clampedValue, max: expected, percent }
 
     if (allAssessmentsResolved) {
-      progressText = 'Todas finalizadas'
+      progressPrimary = 'Todas finalizadas'
       nextStep = 'Encerrar prova'
       nextStepTone = 'action'
     } else {
-      progressText = expected === 1 ? `${resolved} de 1 avaliação` : `${resolved} de ${expected} avaliações`
+      progressPrimary = expected === 1 ? `${resolved} de 1 avaliação` : `${resolved} de ${expected} avaliações`
       nextStep = 'Acompanhar avaliações'
     }
   } else if (exam.status === 'CLOSED') {
     if (exam.latestPublication?.revokedAt != null) {
-      progressText = `Retificada · versão ${exam.latestPublication.version} revogada`
+      progressPrimary = 'Retificada'
+      progressSecondary = `versão ${exam.latestPublication.version} revogada`
       progressTone = 'warning'
       nextStep = 'Republicar resultados'
     } else {
-      progressText = 'Resultados prontos · ainda não publicados'
+      progressPrimary = 'Resultados prontos'
+      progressSecondary = 'Ainda não publicados'
       nextStep = 'Publicar resultados'
     }
   } else {
-    progressText = exam.latestPublication
-      ? `Versão ${exam.latestPublication.version} · publicada em ${formatPublishedDate(exam.latestPublication.publishedAt)}`
-      : 'Resultados publicados'
-    progressTone = 'muted'
+    if (exam.latestPublication) {
+      progressPrimary = `Versão ${exam.latestPublication.version}`
+      progressSecondary = `publicada em ${formatPublishedDate(exam.latestPublication.publishedAt)}`
+    } else {
+      progressPrimary = 'Resultados publicados'
+    }
     nextStep = 'Ver resultados'
     nextStepTone = 'muted'
   }
 
+  const progressText = progressSecondary ? `${progressPrimary} · ${progressSecondary}` : progressPrimary
+
   return {
     exam,
     statusLabel,
+    cohortsText,
+    stationsText,
     metadataText,
+    progressPrimary,
+    progressSecondary,
     progressText,
     progressTone,
     progressBar,

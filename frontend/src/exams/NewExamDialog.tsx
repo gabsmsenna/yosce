@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AlertCircle } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -43,6 +43,15 @@ export function NewExamDialog({
   const [title, setTitle] = useState('')
   const [cohortIds, setCohortIds] = useState<number[]>([])
   const titleInputRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
+  const helperId = useId()
+  const cohortsLabelId = useId()
+
+  if (open && !wasOpenRef.current && typeof document !== 'undefined') {
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  }
+  wasOpenRef.current = open
 
   const cohortMap = useMemo(() => new Map(cohorts.map(group => [group.id, group])), [cohorts])
   const selectedCohortIds = useMemo(
@@ -106,7 +115,14 @@ export function NewExamDialog({
           event.preventDefault()
           titleInputRef.current?.focus()
         }}
-        className="flex flex-col gap-5 sm:max-w-[560px] sm:rounded-[14px] max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 max-sm:p-5"
+        onCloseAutoFocus={event => {
+          const trigger = triggerRef.current
+          if (trigger && trigger.isConnected) {
+            event.preventDefault()
+            trigger.focus()
+          }
+        }}
+        className="flex flex-col gap-5 sm:max-w-[560px] sm:rounded-[14px] max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-full max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:overflow-x-hidden max-sm:rounded-none max-sm:border-0 max-sm:px-5 max-sm:pb-5 max-sm:pt-[max(1.25rem,env(safe-area-inset-top))]"
       >
         <DialogHeader className="space-y-1.5">
           <DialogTitle className="text-[20px] font-semibold leading-7 text-[#182632]">
@@ -117,15 +133,15 @@ export function NewExamDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={event => void handleSubmit(event)} className="flex flex-1 flex-col gap-5">
+        <form onSubmit={event => void handleSubmit(event)} className="flex min-w-0 flex-1 flex-col gap-5">
           {error && (
             <Alert variant="destructive" role="alert">
               <AlertCircle />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <fieldset disabled={pending} className="flex flex-1 flex-col gap-5">
-            <div className="space-y-2">
+          <fieldset disabled={pending} className="flex min-w-0 flex-1 flex-col gap-5">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="new-exam-title" className="text-sm font-medium text-[#182632]">
                 Título da prova
               </Label>
@@ -135,23 +151,30 @@ export function NewExamDialog({
                 required
                 maxLength={150}
                 value={title}
+                aria-describedby={helperId}
                 placeholder="Ex.: OSCE Clínica Médica · 2026.2"
                 onChange={event => setTitle(event.target.value)}
-                className="h-11 rounded-[10px]"
+                className="h-11 w-full rounded-[10px]"
               />
             </div>
 
-            <fieldset className="flex flex-1 flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <legend className="text-sm font-medium text-[#182632]">Turmas elegíveis</legend>
-                <span className="text-xs text-[#49606E]">
+            <fieldset
+              aria-labelledby={cohortsLabelId}
+              aria-describedby={helperId}
+              className="flex min-w-0 flex-1 flex-col gap-2.5"
+            >
+              <div className="flex min-w-0 items-center justify-between gap-2">
+                <span id={cohortsLabelId} className="text-sm font-medium text-[#182632]">
+                  Turmas elegíveis
+                </span>
+                <span className="shrink-0 text-xs text-[#49606E]">
                   {selectedCohortIds.length} de {cohorts.length}{' '}
                   {selectedCohortIds.length === 1 ? 'selecionada' : 'selecionadas'}
                 </span>
               </div>
 
               {cohorts.length > 0 ? (
-                <div className="max-h-64 space-y-2 overflow-y-auto pr-0.5 max-sm:max-h-none max-sm:flex-1">
+                <div className="max-h-64 min-w-0 space-y-2 overflow-y-auto pr-0.5 max-sm:max-h-none max-sm:flex-1 max-sm:pr-0">
                   {cohorts.map(group => {
                     const disabled = group.studentIds.length === 0
                     const checked = !disabled && selectedCohortIds.includes(group.id)
@@ -163,7 +186,7 @@ export function NewExamDialog({
                       <label
                         key={group.id}
                         className={cn(
-                          'flex min-h-[52px] items-center justify-between gap-3 rounded-[10px] border px-3.5 py-2.5 text-sm transition-colors focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring',
+                          'flex min-h-[52px] min-w-0 items-start gap-3 rounded-[10px] border px-3.5 py-2.5 text-sm transition-colors focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-ring sm:items-center',
                           disabled
                             ? 'cursor-not-allowed border-[#D6DFE3] bg-[#F8FAFA] text-[#49606E] opacity-65'
                             : checked
@@ -171,15 +194,16 @@ export function NewExamDialog({
                               : 'cursor-pointer border-[#D6DFE3] bg-card text-[#182632] hover:bg-[#F7FAFB]',
                         )}
                       >
-                        <span className="flex min-w-0 items-center gap-3">
-                          <Checkbox
-                            checked={checked}
-                            disabled={disabled}
-                            onChange={event => toggleCohort(group.id, event.target.checked)}
-                          />
-                          <span className={cn('truncate', checked && 'font-medium')}>{label}</span>
+                        <Checkbox
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={event => toggleCohort(group.id, event.target.checked)}
+                          className="max-sm:mt-0.5"
+                        />
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                          <span className={cn('min-w-0 truncate', checked && 'font-medium')}>{label}</span>
+                          <span className="shrink-0 text-xs text-[#49606E]">{meta}</span>
                         </span>
-                        <span className="shrink-0 text-xs text-[#49606E]">{meta}</span>
                       </label>
                     )
                   })}
@@ -191,7 +215,7 @@ export function NewExamDialog({
               )}
             </fieldset>
 
-            <p className="text-xs text-[#49606E]" aria-live="polite">
+            <p id={helperId} className="text-xs text-[#49606E]" aria-live="polite">
               {helperText}
             </p>
 
@@ -208,6 +232,7 @@ export function NewExamDialog({
               <Button
                 type="submit"
                 disabled={!canSubmit}
+                aria-describedby={helperId}
                 className="h-11 rounded-[10px] bg-[#23374D] px-4 text-white hover:bg-[#1B2B3D]"
               >
                 Criar e configurar estações

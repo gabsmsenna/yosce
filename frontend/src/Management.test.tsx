@@ -213,6 +213,59 @@ it('abre detalhe da prova ao clicar na linha inteira e executa refresh silencios
   ])
 })
 
+it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar', async () => {
+  const prepExam = {
+    id: 17,
+    title: 'OSCE Clínica Médica',
+    status: 'PREPARATION' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 1,
+    assessments: emptyAssessments,
+    latestPublication: null,
+  }
+  const openExam = {
+    id: 18,
+    title: 'OSCE Pediatria',
+    status: 'OPEN' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 1,
+    assessments: { expected: 2, finalized: 1, absent: 0, cancelled: 0 },
+    latestPublication: null,
+  }
+  const initialOverview = { ...overview, exams: [prepExam, openExam] }
+  request
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+
+  const { user } = renderManagement()
+  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+
+  const prepFilter = screen.getByRole('button', { name: /Em preparação\s*1/i })
+  await user.click(prepFilter)
+  const search = screen.getByLabelText('Buscar prova ou turma')
+  await user.type(search, 'Clínica')
+
+  expect(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /OSCE Pediatria/ })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' }))
+  expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
+  expect(await screen.findByRole('button', { name: /Em preparação\s*1/i })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByLabelText('Buscar prova ou turma')).toHaveValue('Clínica')
+  expect(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /OSCE Pediatria/ })).not.toBeInTheDocument()
+})
+
 it('adiciona uma estação com checklist e avaliador usando as turmas da prova', async () => {
   const exam = {
     id: 17,
@@ -523,7 +576,8 @@ it('diferencia visualmente os estados das provas com tokens de examStatus e exib
   expect(within(closedRow).getByText('Encerrada')).toHaveClass('bg-[#FFFBEB]', 'border-[#FDE68A]', 'text-[#92400E]')
   expect(within(publishedRow).getByText('Publicada')).toHaveClass('bg-[#E7EEF1]', 'border-[#C4D4DB]', 'text-[#263E50]')
 
-  expect(within(openRow).getByText('Turma Clínica A · 2 estações')).toBeVisible()
+  expect(within(openRow).getByTitle('Turma Clínica A · 2 estações')).toBeVisible()
   expect(within(openRow).getByText('4 de 10 avaliações')).toBeVisible()
-  expect(within(prepRow).getByText('Falta configurar · 0 estações')).toBeVisible()
+  expect(within(prepRow).getByText('Falta configurar')).toBeVisible()
+  expect(within(prepRow).getByText('0 estações', { selector: 'div' })).toBeInTheDocument()
 })

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -27,13 +28,25 @@ describe('NewExamDialog', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Nova prova' })
     const submit = within(dialog).getByRole('button', { name: 'Criar e configurar estações' })
+    const titleInput = within(dialog).getByLabelText('Título da prova')
+    const cohortsGroup = within(dialog).getByRole('group', { name: 'Turmas elegíveis' })
     expect(submit).toBeDisabled()
+    expect(submit).toHaveAccessibleDescription(
+      'Informe o título da prova e selecione ao menos uma turma com estudantes.',
+    )
+    expect(titleInput).toHaveAccessibleDescription(
+      'Informe o título da prova e selecione ao menos uma turma com estudantes.',
+    )
+    expect(cohortsGroup).toHaveAccessibleDescription(
+      'Informe o título da prova e selecione ao menos uma turma com estudantes.',
+    )
     expect(within(dialog).getByText('0 de 3 selecionadas')).toBeVisible()
     expect(within(dialog).getByRole('checkbox', { name: /Turma vazia/ })).toBeDisabled()
 
-    const titleInput = within(dialog).getByLabelText('Título da prova')
     await user.type(titleInput, 'OSCE Cirurgia 2026.2')
     expect(submit).toBeDisabled()
+    expect(submit).toHaveAccessibleDescription('Selecione ao menos uma turma com estudantes vinculados.')
+    expect(cohortsGroup).toHaveAccessibleDescription('Selecione ao menos uma turma com estudantes vinculados.')
     expect(within(dialog).getByText(/Selecione ao menos uma turma com estudantes/i)).toBeVisible()
 
     await user.click(within(dialog).getByRole('checkbox', { name: /Turma A/ }))
@@ -41,6 +54,7 @@ describe('NewExamDialog', () => {
     await user.click(within(dialog).getByRole('checkbox', { name: /Turma B/ }))
     expect(within(dialog).getByText('2 de 3 selecionadas')).toBeVisible()
     expect(within(dialog).getByText(/2 turmas selecionadas · 3 estudantes únicos/)).toBeVisible()
+    expect(submit).toHaveAccessibleDescription('2 turmas selecionadas · 3 estudantes únicos')
     expect(submit).toBeEnabled()
 
     await user.click(submit)
@@ -78,5 +92,38 @@ describe('NewExamDialog', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('devolve o foco ao botao acionador ao fechar com Escape', async () => {
+    const user = userEvent.setup()
+
+    function Wrapper() {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Nova prova
+          </button>
+          <NewExamDialog
+            open={open}
+            onOpenChange={setOpen}
+            cohorts={cohorts}
+            pending={false}
+            onCreate={vi.fn().mockResolvedValue(true)}
+          />
+        </>
+      )
+    }
+
+    render(<Wrapper />)
+    const trigger = screen.getByRole('button', { name: 'Nova prova' })
+    await user.click(trigger)
+
+    const dialog = screen.getByRole('dialog', { name: 'Nova prova' })
+    expect(within(dialog).getByLabelText('Título da prova')).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Nova prova' })).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
   })
 })

@@ -27,26 +27,38 @@ const cohorts: ExamRowCohort[] = [
 ]
 
 describe('deriveExamRow', () => {
-  it('deriva andamento e proximo passo para Em preparacao sem estacoes', () => {
+  it('deriva andamento em duas linhas e proximo passo para Em preparacao sem estacoes', () => {
     const row = deriveExamRow(makeExam({ status: 'PREPARATION', stationCount: 0, studentCount: 5 }), cohorts)
     expect(row.statusLabel).toBe('Em preparação')
+    expect(row.progressPrimary).toBe('Falta configurar')
+    expect(row.progressSecondary).toBe('0 estações')
     expect(row.progressText).toBe('Falta configurar · 0 estações')
     expect(row.progressTone).toBe('warning')
     expect(row.nextStep).toBe('Adicionar estação')
+    expect(row.cohortsText).toBe('Turma Clínica A')
+    expect(row.stationsText).toBe('0 estações')
     expect(row.metadataText).toBe('Turma Clínica A · 0 estações')
     expect(row.accessibleName).toBe('OSCE Clínica Médica — Em preparação — Adicionar estação')
   })
 
   it('trata singular e plural em Em preparacao com estacoes configuradas', () => {
     const single = deriveExamRow(makeExam({ status: 'PREPARATION', stationCount: 1, studentCount: 1 }), cohorts)
+    expect(single.progressPrimary).toBe('Pronta para abrir')
+    expect(single.progressSecondary).toBe('1 estudante elegível')
     expect(single.progressText).toBe('Pronta para abrir · 1 estudante elegível')
     expect(single.nextStep).toBe('Abrir prova')
+    expect(single.cohortsText).toBe('Turma Clínica A')
+    expect(single.stationsText).toBe('1 estação')
     expect(single.metadataText).toBe('Turma Clínica A · 1 estação')
 
-    const plural = deriveExamRow(makeExam({ status: 'PREPARATION', stationCount: 3, studentCount: 14 }), cohorts)
+    const plural = deriveExamRow(makeExam({ status: 'PREPARATION', stationCount: 3, studentCount: 14, cohortIds: [10, 20] }), cohorts)
+    expect(plural.progressPrimary).toBe('Pronta para abrir')
+    expect(plural.progressSecondary).toBe('14 estudantes elegíveis')
     expect(plural.progressText).toBe('Pronta para abrir · 14 estudantes elegíveis')
     expect(plural.nextStep).toBe('Abrir prova')
-    expect(plural.metadataText).toBe('Turma Clínica A · 3 estações')
+    expect(plural.cohortsText).toBe('Turma Clínica A, Turma Pediatria B')
+    expect(plural.stationsText).toBe('3 estações')
+    expect(plural.metadataText).toBe('Turma Clínica A, Turma Pediatria B · 3 estações')
   })
 
   it('soma finalizadas, ausentes e canceladas na prova Aberta em andamento', () => {
@@ -59,6 +71,8 @@ describe('deriveExamRow', () => {
       }),
       cohorts,
     )
+    expect(row.progressPrimary).toBe('7 de 10 avaliações')
+    expect(row.progressSecondary).toBeNull()
     expect(row.progressText).toBe('7 de 10 avaliações')
     expect(row.progressBar).toEqual({ value: 7, max: 10, percent: 70 })
     expect(row.nextStep).toBe('Acompanhar avaliações')
@@ -75,6 +89,8 @@ describe('deriveExamRow', () => {
       }),
       cohorts,
     )
+    expect(row.progressPrimary).toBe('Todas finalizadas')
+    expect(row.progressSecondary).toBeNull()
     expect(row.progressText).toBe('Todas finalizadas')
     expect(row.progressBar).toEqual({ value: 4, max: 4, percent: 100 })
     expect(row.nextStep).toBe('Encerrar prova')
@@ -83,7 +99,9 @@ describe('deriveExamRow', () => {
 
   it('diferencia Encerrada sem revogacao de Encerrada retificada', () => {
     const ready = deriveExamRow(makeExam({ status: 'CLOSED', stationCount: 2, latestPublication: null }), cohorts)
-    expect(ready.progressText).toBe('Resultados prontos · ainda não publicados')
+    expect(ready.progressPrimary).toBe('Resultados prontos')
+    expect(ready.progressSecondary).toBe('Ainda não publicados')
+    expect(ready.progressText).toBe('Resultados prontos · Ainda não publicados')
     expect(ready.nextStep).toBe('Publicar resultados')
 
     const revoked = deriveExamRow(
@@ -98,12 +116,14 @@ describe('deriveExamRow', () => {
       }),
       cohorts,
     )
+    expect(revoked.progressPrimary).toBe('Retificada')
+    expect(revoked.progressSecondary).toBe('versão 2 revogada')
     expect(revoked.progressText).toBe('Retificada · versão 2 revogada')
     expect(revoked.progressTone).toBe('warning')
     expect(revoked.nextStep).toBe('Republicar resultados')
   })
 
-  it('deriva Publicada com versao, data formatada e proximo passo de peso menor', () => {
+  it('deriva Publicada com versao em linha principal, data em linha secundaria e proximo passo de peso menor', () => {
     const row = deriveExamRow(
       makeExam({
         status: 'PUBLISHED',
@@ -116,7 +136,10 @@ describe('deriveExamRow', () => {
       }),
       cohorts,
     )
+    expect(row.progressPrimary).toBe('Versão 1')
+    expect(row.progressSecondary).toMatch(/^publicada em \d{2}\/\d{2}\/2026$/)
     expect(row.progressText).toMatch(/^Versão 1 · publicada em \d{2}\/\d{2}\/2026$/)
+    expect(row.progressTone).toBe('default')
     expect(row.nextStep).toBe('Ver resultados')
     expect(row.nextStepTone).toBe('muted')
   })

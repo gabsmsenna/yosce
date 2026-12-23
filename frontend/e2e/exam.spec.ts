@@ -282,3 +282,100 @@ test('cria prova pelo dialogo Nova prova e filtra na lista de provas', async ({ 
   await expect(createdRow).toBeVisible()
   await captureCoverage(page)
 })
+
+test('exibe a primeira prova acima da dobra em 1440x900 e 390x844 e abre Nova prova em tela cheia no mobile', async ({ page, baseURL }) => {
+  await prepareExam(baseURL!)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, 'coordenador@example.test')
+  await page.getByRole('tab', { name: 'Provas' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+
+  const firstRow = page.locator('main ul li button').first()
+  await expect(firstRow).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+  const desktopBox = await firstRow.boundingBox()
+  expect(desktopBox).not.toBeNull()
+  expect(desktopBox!.y).toBeGreaterThanOrEqual(0)
+  expect(desktopBox!.y + desktopBox!.height).toBeLessThanOrEqual(900)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(firstRow).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+  const mobileBox = await firstRow.boundingBox()
+  expect(mobileBox).not.toBeNull()
+  expect(mobileBox!.y).toBeGreaterThanOrEqual(0)
+  expect(mobileBox!.y + mobileBox!.height).toBeLessThanOrEqual(844)
+
+  await page.getByRole('button', { name: 'Nova prova' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Nova prova' })
+  await expect(dialog).toBeVisible()
+
+  const dialogBox = await dialog.boundingBox()
+  expect(dialogBox).not.toBeNull()
+  expect(Math.round(dialogBox!.x)).toBe(0)
+  expect(Math.round(dialogBox!.y)).toBe(0)
+  expect(Math.round(dialogBox!.width)).toBe(390)
+  expect(Math.round(dialogBox!.height)).toBe(844)
+
+  const inputBox = await dialog.getByLabel('Título da prova').boundingBox()
+  expect(inputBox).not.toBeNull()
+  expect(inputBox!.x).toBeGreaterThanOrEqual(16)
+  expect(390 - (inputBox!.x + inputBox!.width)).toBeGreaterThanOrEqual(16)
+  await captureCoverage(page)
+})
+
+test('permite navegar na lista de provas e no dialogo Nova prova apenas por teclado', async ({ page, baseURL }) => {
+  const { examTitle, cohortName } = await prepareExam(baseURL!)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await signIn(page, 'coordenador@example.test')
+  await page.getByRole('tab', { name: 'Provas' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+
+  const newExamButton = page.getByRole('button', { name: 'Nova prova' }).first()
+  await newExamButton.focus()
+  await page.keyboard.press('Enter')
+
+  const dialog = page.getByRole('dialog', { name: 'Nova prova' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('Título da prova')).toBeFocused()
+  await page.keyboard.type('Prova Teclado E2E')
+
+  const cohortCheckbox = dialog.getByRole('checkbox', { name: new RegExp(cohortName) })
+  let focusedCohort = false
+  for (let i = 0; i < 20; i++) {
+    await page.keyboard.press('Tab')
+    if (await cohortCheckbox.evaluate(element => element === document.activeElement)) {
+      focusedCohort = true
+      break
+    }
+  }
+  expect(focusedCohort).toBe(true)
+  await page.keyboard.press('Space')
+  await expect(cohortCheckbox).toBeChecked()
+  await expect(dialog.getByRole('button', { name: 'Criar e configurar estações' })).toBeEnabled()
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(newExamButton).toBeFocused()
+
+  const searchInput = page.getByLabel('Buscar prova ou turma')
+  await searchInput.fill(examTitle)
+  const examRow = page.getByRole('button', { name: new RegExp(`^${examTitle} — `) })
+  await expect(examRow).toBeVisible()
+
+  let focusedRow = false
+  for (let i = 0; i < 10; i++) {
+    await page.keyboard.press('Tab')
+    if (await examRow.evaluate(element => element === document.activeElement)) {
+      focusedRow = true
+      break
+    }
+  }
+  expect(focusedRow).toBe(true)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+  await expect(page.getByText(examTitle)).toBeVisible()
+  await captureCoverage(page)
+})

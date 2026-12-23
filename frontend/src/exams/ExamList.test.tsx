@@ -1,8 +1,37 @@
+import { useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { ConfiguredExam } from '@/api'
 import { ExamList } from './ExamList'
+import type { ExamStatusFilter } from './examRow'
+
+function StatefulExamList({
+  exams,
+  cohorts: cohortList,
+  onSelectExam,
+  onOpenNewExam,
+}: {
+  exams: ConfiguredExam[]
+  cohorts: { id: number; name: string; code?: string | null }[]
+  onSelectExam: (examId: number) => void
+  onOpenNewExam: () => void
+}) {
+  const [filter, setFilter] = useState<ExamStatusFilter>('ALL')
+  const [query, setQuery] = useState('')
+  return (
+    <ExamList
+      exams={exams}
+      cohorts={cohortList}
+      filter={filter}
+      onFilterChange={setFilter}
+      query={query}
+      onQueryChange={setQuery}
+      onSelectExam={onSelectExam}
+      onOpenNewExam={onOpenNewExam}
+    />
+  )
+}
 
 function makeExam(overrides: Partial<ConfiguredExam> = {}): ConfiguredExam {
   return {
@@ -50,7 +79,7 @@ describe('ExamList', () => {
     ]
 
     render(
-      <ExamList
+      <StatefulExamList
         exams={exams}
         cohorts={cohorts}
         onSelectExam={onSelectExam}
@@ -74,6 +103,12 @@ describe('ExamList', () => {
     expect(progress).toHaveAttribute('aria-valuemin', '0')
     expect(progress).toHaveAttribute('aria-valuemax', '10')
 
+    const prepRowButton = screen.getByRole('button', {
+      name: 'OSCE Clínica — Em preparação — Adicionar estação',
+    })
+    expect(within(prepRowButton).getByText('Falta configurar')).toBeVisible()
+    expect(within(prepRowButton).getByText('0 estações', { selector: 'div' })).toBeInTheDocument()
+
     const openRowButton = screen.getByRole('button', {
       name: 'OSCE Pediatria — Aberta — Acompanhar avaliações',
     })
@@ -81,12 +116,40 @@ describe('ExamList', () => {
     expect(onSelectExam).toHaveBeenCalledWith(1)
   })
 
+  it('mantem contagem de estacoes separada e nao truncavel com multiplas turmas', () => {
+    render(
+      <StatefulExamList
+        exams={[
+          makeExam({
+            id: 3,
+            title: 'OSCE Urgência',
+            status: 'PREPARATION',
+            cohortIds: [10, 20],
+            stationCount: 1,
+            studentCount: 3,
+          }),
+        ]}
+        cohorts={cohorts}
+        onSelectExam={vi.fn()}
+        onOpenNewExam={vi.fn()}
+      />,
+    )
+
+    const rowButton = screen.getByRole('button', {
+      name: 'OSCE Urgência — Em preparação — Abrir prova',
+    })
+    expect(within(rowButton).getByTitle('Turma Clínica A, Turma Pediatria B · 1 estação')).toBeVisible()
+    expect(within(rowButton).getByText('1 estação')).toHaveClass('shrink-0')
+    expect(within(rowButton).getByText('Pronta para abrir')).toBeVisible()
+    expect(within(rowButton).getByText('3 estudantes elegíveis')).toBeInTheDocument()
+  })
+
   it('exibe os tres estados vazios: sem provas, filtro vazio e busca sem resultado', async () => {
     const user = userEvent.setup()
     const onOpenNewExam = vi.fn()
 
     const { rerender } = render(
-      <ExamList
+      <StatefulExamList
         exams={[]}
         cohorts={cohorts}
         onSelectExam={vi.fn()}
@@ -100,7 +163,7 @@ describe('ExamList', () => {
     expect(onOpenNewExam).toHaveBeenCalledTimes(1)
 
     rerender(
-      <ExamList
+      <StatefulExamList
         exams={[makeExam({ id: 1, title: 'OSCE Clínica', status: 'PREPARATION' })]}
         cohorts={cohorts}
         onSelectExam={vi.fn()}

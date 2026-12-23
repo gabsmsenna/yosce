@@ -32,6 +32,7 @@ import CoordinatorDashboard from './CoordinatorDashboard'
 import ExamResults from './ExamResults'
 import type { Cohort, ConfiguredExam } from './api'
 import { ExamList } from './exams/ExamList'
+import type { ExamStatusFilter } from './exams/examRow'
 import { ExamStatusBadge } from './exams/examStatus'
 import { NewExamDialog } from './exams/NewExamDialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -346,7 +347,12 @@ export default function Management({
             },
           },
         )}
-        <main className="dashboard-content mx-auto w-full max-w-5xl px-4 pt-8 sm:px-6 sm:py-10">
+        <main
+          className={cn(
+            'dashboard-content mx-auto w-full max-w-5xl px-4 sm:px-6 sm:py-10',
+            showingExamList ? 'pt-6' : 'pt-8',
+          )}
+        >
           {!showingExamList ? (
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
@@ -1794,6 +1800,8 @@ function Exams({
   updateExam: (exam: Exam) => void
   addStation: (station: Station) => void
 }) {
+  const [filter, setFilter] = useState<ExamStatusFilter>('ALL')
+  const [query, setQuery] = useState('')
   const [newExamOpen, setNewExamOpen] = useState(false)
   const [stationTitle, setStationTitle] = useState('')
   const [version, setVersion] = useState('')
@@ -2030,6 +2038,10 @@ function Exams({
           <ExamList
             exams={data.exams}
             cohorts={cohorts}
+            filter={filter}
+            onFilterChange={setFilter}
+            query={query}
+            onQueryChange={setQuery}
             pending={pending}
             onSelectExam={selectExam}
             onOpenNewExam={() => setNewExamOpen(true)}

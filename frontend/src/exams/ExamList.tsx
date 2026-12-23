@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { ChevronRight, Plus, Search, X } from 'lucide-react'
 import type { ConfiguredExam } from '@/api'
 import { Button } from '@/components/ui/button'
@@ -16,19 +16,24 @@ import { ExamStatusBadge } from './examStatus'
 export function ExamList({
   exams,
   cohorts,
+  filter,
+  onFilterChange,
+  query,
+  onQueryChange,
   pending = false,
   onSelectExam,
   onOpenNewExam,
 }: {
   exams: ConfiguredExam[]
   cohorts: ExamRowCohort[]
+  filter: ExamStatusFilter
+  onFilterChange: (filter: ExamStatusFilter) => void
+  query: string
+  onQueryChange: (query: string) => void
   pending?: boolean
   onSelectExam: (examId: number) => void
   onOpenNewExam: () => void
 }) {
-  const [filter, setFilter] = useState<ExamStatusFilter>('ALL')
-  const [query, setQuery] = useState('')
-
   const counts = useMemo(() => countExamsByStatus(exams), [exams])
   const rows = useMemo(
     () => filterAndSortExams(exams, cohorts, filter, query),
@@ -72,7 +77,7 @@ export function ExamList({
                   key={option.value}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setFilter(option.value)}
+                  onClick={() => onFilterChange(option.value)}
                   className={cn(
                     'inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors sm:min-h-9 sm:rounded-[8px] sm:px-3 sm:text-[13px]',
                     active
@@ -106,7 +111,7 @@ export function ExamList({
               id="exam-list-search"
               type="search"
               value={query}
-              onChange={event => setQuery(event.target.value)}
+              onChange={event => onQueryChange(event.target.value)}
               placeholder="Buscar prova ou turma"
               className="h-11 rounded-[10px] border-[#D6DFE3] bg-card pl-10 pr-10 text-sm"
             />
@@ -114,7 +119,7 @@ export function ExamList({
               <button
                 type="button"
                 aria-label="Limpar busca"
-                onClick={() => setQuery('')}
+                onClick={() => onQueryChange('')}
                 className="absolute right-0.5 top-1/2 inline-flex size-10 -translate-y-1/2 items-center justify-center rounded-lg text-[#49606E] hover:text-[#182632]"
               >
                 <X className="size-4" aria-hidden />
@@ -161,8 +166,8 @@ export function ExamList({
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    setQuery('')
-                    setFilter('ALL')
+                    onQueryChange('')
+                    onFilterChange('ALL')
                   }}
                   className="h-11 rounded-[10px]"
                 >
@@ -180,7 +185,7 @@ export function ExamList({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setFilter('ALL')}
+                  onClick={() => onFilterChange('ALL')}
                   className="h-11 rounded-[10px]"
                 >
                   Ver todas as provas
@@ -210,14 +215,23 @@ export function ExamList({
                   disabled={pending}
                   aria-label={row.accessibleName}
                   onClick={() => onSelectExam(row.exam.id)}
-                  className="group grid min-h-[100px] w-full grid-cols-[minmax(0,1fr)_20px] items-center gap-x-3 gap-y-2 px-4 py-3.5 text-left transition-colors hover:bg-[#F7FAFB] focus-visible:bg-[#F7FAFB] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-60 sm:min-h-[76px] sm:grid-cols-[minmax(0,1fr)_auto_20px] sm:gap-x-4 sm:gap-y-2 sm:px-5 lg:min-h-[72px] lg:grid-cols-[minmax(0,2.2fr)_140px_minmax(0,1.6fr)_180px_20px] lg:gap-4"
+                  className="group grid min-h-[96px] w-full grid-cols-[minmax(0,1fr)_20px] items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left transition-colors hover:bg-[#F7FAFB] focus-visible:bg-[#F7FAFB] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-60 sm:min-h-[76px] sm:grid-cols-[minmax(0,1fr)_auto_20px] sm:gap-x-4 sm:gap-y-2 sm:px-5 sm:py-3.5 lg:min-h-[72px] lg:grid-cols-[minmax(0,2.2fr)_140px_minmax(0,1.6fr)_180px_20px] lg:gap-4"
                 >
                   <div className="min-w-0 space-y-0.5 max-sm:col-start-1 max-sm:row-start-1 sm:max-lg:col-start-1 sm:max-lg:row-start-1">
                     <div className="truncate text-[15px] font-semibold leading-5 text-[#182632] sm:text-sm">
                       {row.exam.title}
                     </div>
-                    <div className="truncate text-xs text-[#49606E]">
-                      {row.metadataText}
+                    <div
+                      title={row.metadataText}
+                      className="flex min-w-0 items-center gap-1 text-xs text-[#49606E]"
+                    >
+                      {row.cohortsText && (
+                        <>
+                          <span className="min-w-0 truncate">{row.cohortsText}</span>
+                          <span aria-hidden="true" className="shrink-0">·</span>
+                        </>
+                      )}
+                      <span className="shrink-0 whitespace-nowrap">{row.stationsText}</span>
                     </div>
                   </div>
 
@@ -226,27 +240,30 @@ export function ExamList({
                       <ExamStatusBadge status={row.exam.status} />
                     </div>
 
-                    <div className="min-w-0 flex-1 space-y-1.5 sm:max-lg:col-start-1 sm:max-lg:row-start-2">
+                    <div className="min-w-0 flex-1 space-y-0.5 sm:max-lg:col-start-1 sm:max-lg:row-start-2">
                       <div
                         className={cn(
-                          'text-xs leading-4 sm:text-[13px]',
+                          'truncate text-xs leading-4 sm:text-[13px] sm:leading-[18px]',
                           row.progressTone === 'warning'
                             ? 'font-medium text-[#92400E]'
-                            : row.progressTone === 'muted'
-                              ? 'text-[#49606E]'
-                              : 'text-[#182632]',
+                            : 'text-[#182632]',
                         )}
                       >
-                        {row.progressText}
+                        {row.progressPrimary}
                       </div>
+                      {row.progressSecondary && (
+                        <div className="hidden text-xs leading-4 text-[#49606E] sm:block">
+                          {row.progressSecondary}
+                        </div>
+                      )}
                       {row.progressBar && (
                         <div
                           role="progressbar"
                           aria-valuenow={row.progressBar.value}
                           aria-valuemin={0}
                           aria-valuemax={row.progressBar.max}
-                          aria-label={row.progressText}
-                          className="h-1.5 w-full max-w-[200px] overflow-hidden rounded-full bg-[#EBEFEF]"
+                          aria-label={row.progressPrimary}
+                          className="mt-1 h-1.5 w-full max-w-[200px] overflow-hidden rounded-full bg-[#EBEFEF]"
                         >
                           <div
                             className="h-full rounded-full bg-[#376357] transition-all"
