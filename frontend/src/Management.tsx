@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import {
   AlertCircle,
@@ -10,12 +10,10 @@ import {
   ChevronRight,
   ChevronsUpDown,
   ClipboardList,
-  Clock,
   FileText,
   GraduationCap,
   History,
   Loader2,
-  Lock,
   Pencil,
   Play,
   Plus,
@@ -32,7 +30,11 @@ import { HttpError, signedRequest, unavailable } from './session'
 import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
 import CoordinatorDashboard from './CoordinatorDashboard'
 import ExamResults from './ExamResults'
-import type { Cohort } from './api'
+import type { Cohort, ConfiguredExam } from './api'
+import { ExamList } from './exams/ExamList'
+import type { ExamStatusFilter } from './exams/examRow'
+import { ExamStatusBadge } from './exams/examStatus'
+import { NewExamDialog } from './exams/NewExamDialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -61,13 +63,7 @@ type Student = { id: number; name: string; registration: string; code: string }
 type Examiner = { id: number; name: string }
 type Draft = ChecklistDraft
 type Version = ChecklistVersion
-type Exam = {
-  id: number
-  title: string
-  status: 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED'
-  cohortIds: number[]
-  studentCount: number
-}
+type Exam = ConfiguredExam
 type Station = {
   id: number
   examId: number
@@ -141,7 +137,7 @@ const sectionMeta: Record<ManagementView, { title: string; description: string }
   },
   Provas: {
     title: 'Provas',
-    description: 'Configure provas práticas, estações, avaliadores e acompanhe resultados.',
+    description: 'Acompanhe as provas da instituição e veja o que cada uma precisa a seguir.',
   },
   Configurações: {
     title: 'Política de relatórios',
@@ -184,36 +180,6 @@ type StudentHistoryView = {
 }
 type Save = <T>(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: object) => Promise<T>
 
-const examStatus = {
-  PREPARATION: 'Em preparação',
-  OPEN: 'Aberta',
-  CLOSED: 'Encerrada',
-  PUBLISHED: 'Publicada',
-} as const
-const examBadgeVariant = {
-  PREPARATION: 'secondary',
-  OPEN: 'warning',
-  CLOSED: 'neutral',
-  PUBLISHED: 'success',
-} as const
-
-function ExamStatusBadge({ status }: { status: Exam['status'] }) {
-  const Icon =
-    status === 'PREPARATION'
-      ? Clock
-      : status === 'OPEN'
-        ? Play
-        : status === 'CLOSED'
-          ? Lock
-          : CheckCircle2
-  return (
-    <Badge variant={examBadgeVariant[status]}>
-      <Icon aria-hidden className="size-3 shrink-0" />
-      {examStatus[status]}
-    </Badge>
-  )
-}
-
 export default function Management({
   tenant,
   header,
@@ -230,7 +196,8 @@ export default function Management({
 }) {
   const base = '/institutions/' + tenant + '/management'
   const [tab, setTab] = useState<ManagementView>('Dashboard')
-  const [focusedExamId, setFocusedExamId] = useState<number>()
+  const activeTabRef = useRef<ManagementView>('Dashboard')
+  const [selectedExamId, setSelectedExamId] = useState<number>()
   const [data, setData] = useState<Overview>()
   const [cohorts, setCohorts] = useState<ManagedCohort[]>([])
   const [pending, setPending] = useState(true)
@@ -265,6 +232,20 @@ export default function Management({
       showError(failure)
     } finally {
       setPending(false)
+    }
+  }
+
+  async function refresh() {
+    try {
+      const [overview, groups] = await Promise.all([
+        signedRequest<Overview>(base),
+        signedRequest<ManagedCohort[]>(base + '/cohorts'),
+      ])
+      if (overview && Array.isArray(overview.exams)) setData(overview)
+      if (Array.isArray(groups)) setCohorts(groups)
+      setServerUnavailable(false)
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) onSessionEnded(failure.message)
     }
   }
 
@@ -314,16 +295,23 @@ export default function Management({
   }
 
   const currentSection = sectionMeta[tab]
+  const showingExamList = tab === 'Provas' && Boolean(data) && !data?.exams.some(item => item.id === selectedExamId)
 
   return (
     <Tabs
       asChild
       value={tab}
       onValueChange={value => {
-        setTab(value as ManagementView)
+        const nextTab = value as ManagementView
+        if (nextTab === activeTabRef.current) return
+        activeTabRef.current = nextTab
+        setTab(nextTab)
         setError('')
         setMessage('')
         window.scrollTo(0, 0)
+        if (nextTab === 'Provas' && data) {
+          void refresh()
+        }
       }}
     >
       <div className="min-h-screen bg-background">
@@ -351,6 +339,7 @@ export default function Management({
           {
             active: tab === 'Configurações',
             onOpen: () => {
+              activeTabRef.current = 'Configurações'
               setTab('Configurações')
               setError('')
               setMessage('')
@@ -358,30 +347,41 @@ export default function Management({
             },
           },
         )}
-        <main className="dashboard-content mx-auto w-full max-w-5xl px-4 pt-8 sm:px-6 sm:py-10">
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                {currentSection.title}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {currentSection.description}
-              </p>
+        <main
+          className={cn(
+            'dashboard-content mx-auto w-full max-w-5xl px-4 sm:px-6 sm:py-10',
+            showingExamList ? 'pt-6' : 'pt-8',
+          )}
+        >
+          {!showingExamList ? (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                  {currentSection.title}
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  {currentSection.description}
+                </p>
+              </div>
+              <div role="status" className="min-h-6">
+                {pending ? (
+                  <Badge variant="secondary">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    Aguarde…
+                  </Badge>
+                ) : message ? (
+                  <Badge variant="success">
+                    <CheckCircle2 className="size-3.5" />
+                    {message}
+                  </Badge>
+                ) : null}
+              </div>
             </div>
-            <div role="status" className="min-h-6">
-              {pending ? (
-                <Badge variant="secondary">
-                  <Loader2 className="size-3.5 animate-spin" />
-                  Aguarde…
-                </Badge>
-              ) : message ? (
-                <Badge variant="success">
-                  <CheckCircle2 className="size-3.5" />
-                  {message}
-                </Badge>
-              ) : null}
+          ) : (
+            <div role="status" className="sr-only">
+              {pending ? 'Aguarde…' : message}
             </div>
-          </div>
+          )}
 
           {error && (
             <Alert variant="destructive" role="alert" className="mb-6">
@@ -420,7 +420,8 @@ export default function Management({
                   examCohorts={data.exams.map(e => ({ id: e.id, cohortIds: e.cohortIds }))}
                   cohorts={cohorts.map(c => ({ id: c.id, name: c.name, academicTerm: c.academicTerm }))}
                   onOpenExam={examId => {
-                    setFocusedExamId(examId)
+                    activeTabRef.current = 'Provas'
+                    setSelectedExamId(examId)
                     setTab('Provas')
                     setError('')
                     setMessage('')
@@ -481,14 +482,16 @@ export default function Management({
                 />
               </TabsContent>
 
-              <TabsContent value="Provas">
+              <TabsContent value="Provas" className={showingExamList ? 'mt-0' : undefined}>
                 <Exams
                   tenant={tenant}
                   data={data}
                   cohorts={cohorts}
-                  focusedExamId={focusedExamId}
-                  onFocusedExamConsumed={() => setFocusedExamId(undefined)}
+                  examId={selectedExamId}
+                  onSelectExamId={setSelectedExamId}
+                  onRefresh={() => void refresh()}
                   pending={pending}
+                  error={error}
                   save={save}
                   perform={perform}
                   onSessionEnded={onSessionEnded}
@@ -502,7 +505,18 @@ export default function Management({
                     )
                   }
                   addStation={station =>
-                    setData(current => current && { ...current, stations: [...current.stations, station] })
+                    setData(
+                      current =>
+                        current && {
+                          ...current,
+                          stations: [...current.stations, station],
+                          exams: current.exams.map(item =>
+                            item.id === station.examId
+                              ? { ...item, stationCount: item.stationCount + 1 }
+                              : item,
+                          ),
+                        },
+                    )
                   }
                 />
               </TabsContent>
@@ -1764,9 +1778,11 @@ function Exams({
   tenant,
   data,
   cohorts,
-  focusedExamId,
-  onFocusedExamConsumed,
+  examId,
+  onSelectExamId,
+  onRefresh,
   pending,
+  error,
   save,
   perform,
   onSessionEnded,
@@ -1776,49 +1792,43 @@ function Exams({
   tenant: number
   data: Overview
   cohorts: ManagedCohort[]
-  focusedExamId?: number
-  onFocusedExamConsumed?: () => void
+  examId?: number
+  onSelectExamId: (id: number | undefined) => void
+  onRefresh: () => void
+  error: string
   onSessionEnded: (message: string) => void
   updateExam: (exam: Exam) => void
   addStation: (station: Station) => void
 }) {
-  const [title, setTitle] = useState('')
-  const [examId, setExamId] = useState<number | undefined>(focusedExamId)
+  const [filter, setFilter] = useState<ExamStatusFilter>('ALL')
+  const [query, setQuery] = useState('')
+  const [newExamOpen, setNewExamOpen] = useState(false)
   const [stationTitle, setStationTitle] = useState('')
   const [version, setVersion] = useState('')
   const [weight, setWeight] = useState('1')
   const [examinerIds, setExaminerIds] = useState<number[]>([])
-  const [cohortIds, setCohortIds] = useState<number[]>([])
 
-  useEffect(() => {
-    if (focusedExamId !== undefined) {
-      setExamId(focusedExamId)
-      onFocusedExamConsumed?.()
-    }
-  }, [focusedExamId, onFocusedExamConsumed])
   const exam = data.exams.find(item => item.id === examId)
   const stations = data.stations.filter(item => item.examId === examId)
   const cohortMap = new Map(cohorts.map(group => [group.id, group]))
-  const selectedCohortIds = cohortIds.filter(id => (cohortMap.get(id)?.studentIds.length ?? 0) > 0)
-  const selectedUniqueStudents = countStudents(selectedCohortIds)
   const examStudentCount = exam?.status === 'PREPARATION' ? countStudents(exam.cohortIds) : exam?.studentCount
 
   function countStudents(ids: number[]) {
     return new Set(ids.flatMap(id => cohortMap.get(id)?.studentIds ?? [])).size
   }
 
-  function createExam(event: FormEvent) {
-    event.preventDefault()
-    void perform(
-      () => save<Exam>('/exams', 'POST', { title, cohortIds: selectedCohortIds }),
+  async function createExam(input: { title: string; cohortIds: number[] }) {
+    let createdExam: Exam | undefined
+    await perform(
+      () => save<Exam>('/exams', 'POST', input),
       created => {
+        createdExam = created
         updateExam(created)
         selectExam(created.id)
-        setTitle('')
-        setCohortIds([])
       },
       'Prova criada em preparação.',
     )
+    return Boolean(createdExam)
   }
 
   function resetStationForm() {
@@ -1829,15 +1839,16 @@ function Exams({
   }
 
   function selectExam(id: number) {
-    setExamId(id)
+    onSelectExamId(id)
     resetStationForm()
     window.scrollTo(0, 0)
   }
 
   function backToExams() {
-    setExamId(undefined)
+    onSelectExamId(undefined)
     resetStationForm()
     window.scrollTo(0, 0)
+    onRefresh()
   }
 
   function createStation(event: FormEvent) {
@@ -2024,103 +2035,25 @@ function Exams({
         </>
       ) : (
         <>
-          <Card>
-            <CardHeader>
-              <CardTitle>Criar prova</CardTitle>
-              <CardDescription>
-                Os estudantes das turmas selecionadas serão elegíveis em todas as estações da prova.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={createExam}>
-                <fieldset disabled={pending} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="exam-title">Título da prova</Label>
-                    <Input
-                      id="exam-title"
-                      required
-                      maxLength={150}
-                      value={title}
-                      placeholder="Ex.: OSCE Clínica Médica · 2026.2"
-                      onChange={e => setTitle(e.target.value)}
-                    />
-                  </div>
-                  <Assignments
-                    title="Turmas elegíveis"
-                    items={cohorts.map(group => ({
-                      id: group.id,
-                      name: group.code ? `${group.name} (${group.code})` : group.name,
-                      meta: group.studentIds.length
-                        ? `${group.academicTerm} · ${group.coursePeriod}º per. · ${group.studentIds.length} est.`
-                        : `${group.academicTerm} · Sem estudantes`,
-                      disabled: group.studentIds.length === 0,
-                    }))}
-                    selected={selectedCohortIds}
-                    setSelected={setCohortIds}
-                    emptyMessage="Cadastre uma turma com estudantes na aba Turmas antes de criar a prova."
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-xs text-muted-foreground" aria-live="polite">
-                      {selectedCohortIds.length > 0
-                        ? `${pluralize(selectedCohortIds.length, 'turma selecionada', 'turmas selecionadas')} · ${pluralize(selectedUniqueStudents, 'estudante único', 'estudantes únicos')}`
-                        : 'Selecione uma ou mais turmas com estudantes vinculados.'}
-                    </p>
-                    <Button type="submit" disabled={!selectedCohortIds.length}>
-                      <Plus />
-                      Criar prova
-                    </Button>
-                  </div>
-                </fieldset>
-              </form>
-            </CardContent>
-          </Card>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">Provas da instituição</h2>
-              <Badge variant="secondary">{data.exams.length}</Badge>
-            </div>
-
-            {data.exams.length ? (
-              <ul className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
-                {data.exams.map(item => {
-                  const examStations = data.stations.filter(station => station.examId === item.id)
-                  const examCohorts = item.cohortIds.length
-                  const summaryText = examStations.length === 0
-                    ? 'Nenhuma estação configurada'
-                    : `${pluralize(examStations.length, 'estação', 'estações')}${examCohorts > 0 ? ` · ${pluralize(examCohorts, 'turma', 'turmas')}` : ''}`
-                  return (
-                    <li
-                      key={item.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-colors duration-150 hover:bg-accent/35"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          <span className="text-sm font-medium text-foreground">{item.title}</span>
-                          <ExamStatusBadge status={item.status} />
-                        </div>
-                        <p className="text-xs text-muted-foreground">{summaryText}</p>
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={pending}
-                        className="min-h-10 max-sm:min-h-11 [@media(pointer:coarse)]:min-h-11"
-                        onClick={() => selectExam(item.id)}
-                      >
-                        Ver prova
-                        <ChevronRight className="size-3.5" />
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-            ) : (
-              <Card>
-                <CardContent className="py-6 text-sm text-muted-foreground">Nenhuma prova cadastrada.</CardContent>
-              </Card>
-            )}
-          </div>
+          <ExamList
+            exams={data.exams}
+            cohorts={cohorts}
+            filter={filter}
+            onFilterChange={setFilter}
+            query={query}
+            onQueryChange={setQuery}
+            pending={pending}
+            onSelectExam={selectExam}
+            onOpenNewExam={() => setNewExamOpen(true)}
+          />
+          <NewExamDialog
+            open={newExamOpen}
+            onOpenChange={setNewExamOpen}
+            cohorts={cohorts}
+            pending={pending}
+            error={error}
+            onCreate={createExam}
+          />
         </>
       )}
     </div>

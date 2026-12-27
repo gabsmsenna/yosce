@@ -100,86 +100,214 @@ it('recarrega a gestão quando a consulta inicial falha', async () => {
   ])
 })
 
-it('seleciona turmas na criação da prova e mantém a seleção após falha', async () => {
+const emptyAssessments = { expected: 0, finalized: 0, absent: 0, cancelled: 0 }
+
+it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', async () => {
   const title = 'Prova de habilidades práticas'
   const group = { academicTerm: '2026.2', coursePeriod: 6, code: null, clinicalArea: null, subgroup: null, notes: null }
-  request.mockResolvedValueOnce(overview).mockResolvedValueOnce([
+  const cohortList = [
     { ...group, id: 91, name: 'Turma A', studentIds: [1, 2] },
     { ...group, id: 92, name: 'Turma B', studentIds: [2, 3] },
     { ...group, id: 93, name: 'Turma vazia', studentIds: [] },
-  ]).mockResolvedValueOnce(emptyDashboard)
+  ]
+  const createdExam = {
+    id: 17,
+    title,
+    status: 'PREPARATION' as const,
+    cohortIds: [91, 92],
+    studentCount: 3,
+    stationCount: 0,
+    assessments: emptyAssessments,
+    latestPublication: null,
+  }
+  request
+    .mockResolvedValueOnce(overview)
+    .mockResolvedValueOnce(cohortList)
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(overview)
+    .mockResolvedValueOnce(cohortList)
     .mockRejectedValueOnce(new HttpError(422, 'Não foi possível salvar a prova.'))
-    .mockResolvedValueOnce({ id: 17, title, status: 'PREPARATION', cohortIds: [91, 92], studentCount: 3 })
+    .mockResolvedValueOnce(createdExam)
+    .mockResolvedValueOnce({ ...overview, exams: [createdExam] })
+    .mockResolvedValueOnce(cohortList)
   const { user } = renderManagement()
   expect(await screen.findByText('Provas configuradas')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
-  const create = screen.getByRole('button', { name: 'Criar prova' })
-  const input = screen.getByLabelText('Título da prova')
+  expect(screen.queryByLabelText('Título da prova')).not.toBeInTheDocument()
+
+  await user.click(screen.getAllByRole('button', { name: /Nova prova/i })[0])
+  const dialog = screen.getByRole('dialog', { name: 'Nova prova' })
+  const create = within(dialog).getByRole('button', { name: 'Criar e configurar estações' })
+  const input = within(dialog).getByLabelText('Título da prova')
   await user.type(input, title)
   expect(create).toBeDisabled()
-  expect(screen.getByRole('checkbox', { name: /Turma vazia/ })).toBeDisabled()
-  const turmaA = screen.getByRole('checkbox', { name: /Turma A/ })
-  const turmaB = screen.getByRole('checkbox', { name: /Turma B/ })
+  expect(within(dialog).getByRole('checkbox', { name: /Turma vazia/ })).toBeDisabled()
+  const turmaA = within(dialog).getByRole('checkbox', { name: /Turma A/ })
+  const turmaB = within(dialog).getByRole('checkbox', { name: /Turma B/ })
   await user.click(turmaA)
   await user.click(turmaB)
-  expect(screen.getByText(/2 turmas selecionadas · 3 estudantes únicos/)).toBeVisible()
+  expect(within(dialog).getByText(/2 turmas selecionadas · 3 estudantes únicos/)).toBeVisible()
 
   await user.click(create)
   expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível salvar a prova.')
   expect(input).toHaveValue(title)
   expect(turmaA).toBeChecked()
   expect(turmaB).toBeChecked()
-  expect(screen.queryByRole('button', { name: 'Ver prova' })).not.toBeInTheDocument()
 
   await user.click(create)
   expect(await screen.findByRole('button', { name: 'Voltar para provas' })).toBeVisible()
   expect(screen.getByText(title)).toBeVisible()
   expect(screen.getByText('Turma A, Turma B')).toBeVisible()
-  expect(screen.queryByLabelText('Título da prova')).not.toBeInTheDocument()
-  expect(request).toHaveBeenLastCalledWith(base + '/exams', 'POST', { title, cohortIds: [91, 92] })
+  expect(screen.queryByRole('dialog', { name: 'Nova prova' })).not.toBeInTheDocument()
+  expect(request).toHaveBeenCalledWith(base + '/exams', 'POST', { title, cohortIds: [91, 92] })
   expect(screen.queryByRole('button', { name: 'Abrir prova' })).not.toBeInTheDocument()
 
   await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
-  const exam = await screen.findByRole('listitem')
-  expect(within(exam).getByText(title)).toBeVisible()
-  expect(screen.getByLabelText('Título da prova')).toHaveValue('')
-  expect(screen.getByRole('checkbox', { name: /Turma A/ })).not.toBeChecked()
-  expect(screen.getByRole('checkbox', { name: /Turma B/ })).not.toBeChecked()
+  const examRow = await screen.findByRole('button', {
+    name: `${title} — Em preparação — Adicionar estação`,
+  })
+  expect(examRow).toBeVisible()
 })
 
-it('abre Ver prova em subvisão dedicada no topo da tela e permite voltar à lista', async () => {
-  const exam = { id: 17, title: 'Prova prática', status: 'PREPARATION', cohortIds: [91], studentCount: 1 }
-  request.mockResolvedValueOnce({ ...overview, exams: [exam] }).mockResolvedValueOnce([])
+it('abre detalhe da prova ao clicar na linha inteira e executa refresh silencioso ao voltar', async () => {
+  const exam = {
+    id: 17,
+    title: 'Prova prática',
+    status: 'PREPARATION' as const,
+    cohortIds: [91],
+    studentCount: 1,
+    stationCount: 0,
+    assessments: emptyAssessments,
+    latestPublication: null,
+  }
+  const initialOverview = { ...overview, exams: [exam] }
+  request
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([])
     .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([])
   const { user } = renderManagement()
   expect(await screen.findByText('Provas configuradas')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
 
-  expect(screen.getByLabelText('Título da prova')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Ver prova' }))
+  const rowButton = screen.getByRole('button', {
+    name: 'Prova prática — Em preparação — Adicionar estação',
+  })
+  await user.click(rowButton)
 
   expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
   expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
-  expect(screen.queryByLabelText('Título da prova')).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Ver prova' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Prova prática — Em preparação/ })).not.toBeInTheDocument()
 
+  const callsBeforeBack = request.mock.calls.length
   await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
-  expect(screen.getByLabelText('Título da prova')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Ver prova' })).toBeVisible()
+  expect(
+    await screen.findByRole('button', { name: 'Prova prática — Em preparação — Adicionar estação' }),
+  ).toBeVisible()
+  expect(request.mock.calls.slice(callsBeforeBack).map(([path]) => path)).toEqual([
+    base,
+    base + '/cohorts',
+  ])
 })
 
-it('adiciona uma estação com checklist e avaliador usando as turmas da prova', async () => {
-  const exam = { id: 17, title: 'Prova prática', status: 'PREPARATION', cohortIds: [91], studentCount: 1 }
-  request.mockResolvedValueOnce({
-    ...overview, exams: [exam], versions: [{ id: 8, title: 'Acolhimento', version: 1 }],
-    examiners: [{ id: 4, name: 'Avaliador de teste' }],
-  }).mockResolvedValueOnce([cohort]).mockResolvedValueOnce(emptyDashboard).mockResolvedValueOnce({
-    id: 31, examId: 17, title: 'Triagem', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 1,
-  })
+it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar', async () => {
+  const prepExam = {
+    id: 17,
+    title: 'OSCE Clínica Médica',
+    status: 'PREPARATION' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 1,
+    assessments: emptyAssessments,
+    latestPublication: null,
+  }
+  const openExam = {
+    id: 18,
+    title: 'OSCE Pediatria',
+    status: 'OPEN' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 1,
+    assessments: { expected: 2, finalized: 1, absent: 0, cancelled: 0 },
+    latestPublication: null,
+  }
+  const initialOverview = { ...overview, exams: [prepExam, openExam] }
+  request
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+
   const { user } = renderManagement()
   expect(await screen.findByText('Provas configuradas')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
-  await user.click(screen.getByRole('button', { name: 'Ver prova' }))
+
+  const main = document.querySelector('main')
+  expect(main).toHaveClass('pt-6')
+  expect(screen.getByRole('tabpanel', { name: 'Provas' })).toHaveClass('mt-0')
+
+  const prepFilter = screen.getByRole('button', { name: /Em preparação\s*1/i })
+  await user.click(prepFilter)
+  const search = screen.getByLabelText('Buscar prova ou turma')
+  await user.type(search, 'Clínica')
+
+  expect(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /OSCE Pediatria/ })).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' }))
+  expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
+  expect(main).toHaveClass('pt-8')
+  expect(screen.getByRole('tabpanel', { name: 'Provas' })).toHaveClass('mt-6')
+
+  await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
+  expect(await screen.findByRole('button', { name: /Em preparação\s*1/i })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByLabelText('Buscar prova ou turma')).toHaveValue('Clínica')
+  expect(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /OSCE Pediatria/ })).not.toBeInTheDocument()
+})
+
+it('adiciona uma estação com checklist e avaliador usando as turmas da prova', async () => {
+  const exam = {
+    id: 17,
+    title: 'Prova prática',
+    status: 'PREPARATION' as const,
+    cohortIds: [91],
+    studentCount: 1,
+    stationCount: 0,
+    assessments: emptyAssessments,
+    latestPublication: null,
+  }
+  const initialOverview = {
+    ...overview,
+    exams: [exam],
+    versions: [{ id: 8, title: 'Acolhimento', version: 1 }],
+    examiners: [{ id: 4, name: 'Avaliador de teste' }],
+  }
+  request
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(initialOverview)
+    .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce({
+      id: 31,
+      examId: 17,
+      title: 'Triagem',
+      checklistId: 8,
+      weight: 1,
+      examinerCount: 1,
+      studentCount: 1,
+    })
+  const { user } = renderManagement()
+  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  await user.click(screen.getByRole('button', { name: 'Prova prática — Em preparação — Adicionar estação' }))
   const add = screen.getByRole('button', { name: 'Adicionar estação' })
   expect(add).toBeDisabled()
 
@@ -352,6 +480,8 @@ it('exibe H1 contextual por seção, mantém 5 abas principais e acessa Polític
     .mockResolvedValueOnce(overview)
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(overview)
+    .mockResolvedValueOnce([])
     .mockResolvedValueOnce({ showCriteria: true, showWeights: false, showObservations: true, updatedBy: null, updatedAt: null })
   const { user } = renderManagement()
 
@@ -381,38 +511,79 @@ it('exibe H1 contextual por seção, mantém 5 abas principais e acessa Polític
   expect(screen.getByRole('checkbox', { name: /Exibir critérios detalhados/i })).toBeChecked()
 })
 
-it('diferencia visualmente os estados das provas e exibe resumo de estações e turmas na lista', async () => {
+it('diferencia visualmente os estados das provas com tokens de examStatus e exibe andamento e proximo passo', async () => {
+  const examsOverview = {
+    ...overview,
+    exams: [
+      {
+        id: 1,
+        title: 'Prova preparação',
+        status: 'PREPARATION' as const,
+        cohortIds: [],
+        studentCount: 0,
+        stationCount: 0,
+        assessments: emptyAssessments,
+        latestPublication: null,
+      },
+      {
+        id: 2,
+        title: 'Prova aberta',
+        status: 'OPEN' as const,
+        cohortIds: [91],
+        studentCount: 5,
+        stationCount: 2,
+        assessments: { expected: 10, finalized: 4, absent: 0, cancelled: 0 },
+        latestPublication: null,
+      },
+      {
+        id: 3,
+        title: 'Prova encerrada',
+        status: 'CLOSED' as const,
+        cohortIds: [91],
+        studentCount: 3,
+        stationCount: 1,
+        assessments: { expected: 3, finalized: 3, absent: 0, cancelled: 0 },
+        latestPublication: null,
+      },
+      {
+        id: 4,
+        title: 'Prova publicada',
+        status: 'PUBLISHED' as const,
+        cohortIds: [91],
+        studentCount: 3,
+        stationCount: 1,
+        assessments: { expected: 3, finalized: 3, absent: 0, cancelled: 0 },
+        latestPublication: { version: 1, publishedAt: '2026-10-15T12:00:00Z', revokedAt: null },
+      },
+    ],
+    stations: [
+      { id: 11, examId: 2, title: 'Estação 1', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 5 },
+      { id: 12, examId: 2, title: 'Estação 2', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 5 },
+    ],
+  }
   request
-    .mockResolvedValueOnce({
-      ...overview,
-      exams: [
-        { id: 1, title: 'Prova preparação', status: 'PREPARATION', cohortIds: [], studentCount: 0 },
-        { id: 2, title: 'Prova aberta', status: 'OPEN', cohortIds: [91, 92], studentCount: 5 },
-        { id: 3, title: 'Prova encerrada', status: 'CLOSED', cohortIds: [91], studentCount: 3 },
-        { id: 4, title: 'Prova publicada', status: 'PUBLISHED', cohortIds: [91], studentCount: 3 },
-      ],
-      stations: [
-        { id: 11, examId: 2, title: 'Estação 1', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 5 },
-        { id: 12, examId: 2, title: 'Estação 2', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 5 },
-      ],
-    })
-    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(examsOverview)
+    .mockResolvedValueOnce([cohort])
     .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(examsOverview)
+    .mockResolvedValueOnce([cohort])
 
   const { user } = renderManagement()
   expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
 
-  const prepRow = screen.getByText('Prova preparação').closest('li')!
-  const openRow = screen.getByText('Prova aberta').closest('li')!
-  const closedRow = screen.getByText('Prova encerrada').closest('li')!
-  const publishedRow = screen.getByText('Prova publicada').closest('li')!
+  const prepRow = screen.getByRole('button', { name: 'Prova preparação — Em preparação — Adicionar estação' })
+  const openRow = screen.getByRole('button', { name: 'Prova aberta — Aberta — Acompanhar avaliações' })
+  const closedRow = screen.getByRole('button', { name: 'Prova encerrada — Encerrada — Publicar resultados' })
+  const publishedRow = screen.getByRole('button', { name: 'Prova publicada — Publicada — Ver resultados' })
 
-  expect(within(prepRow).getByText('Em preparação')).toHaveClass('bg-secondary')
-  expect(within(openRow).getByText('Aberta')).toHaveClass('bg-amber-50')
-  expect(within(closedRow).getByText('Encerrada')).toHaveClass('bg-zinc-100')
-  expect(within(publishedRow).getByText('Publicada')).toHaveClass('bg-emerald-50')
+  expect(within(prepRow).getByText('Em preparação')).toHaveClass('bg-[#EBEFEF]', 'text-[#263E50]')
+  expect(within(openRow).getByText('Aberta')).toHaveClass('bg-[#ECFDF5]', 'border-[#A7F3D0]', 'text-[#047857]')
+  expect(within(closedRow).getByText('Encerrada')).toHaveClass('bg-[#FFFBEB]', 'border-[#FDE68A]', 'text-[#92400E]')
+  expect(within(publishedRow).getByText('Publicada')).toHaveClass('bg-[#E7EEF1]', 'border-[#C4D4DB]', 'text-[#263E50]')
 
-  expect(within(openRow).getByText('2 estações · 2 turmas')).toBeVisible()
-  expect(within(prepRow).getByText('Nenhuma estação configurada')).toBeVisible()
+  expect(within(openRow).getByTitle('Turma Clínica A · 2 estações')).toBeVisible()
+  expect(within(openRow).getByText('4 de 10 avaliações')).toBeVisible()
+  expect(within(prepRow).getByText('Falta configurar')).toBeVisible()
+  expect(within(prepRow).getByText('0 estações', { selector: 'div' })).toBeInTheDocument()
 })

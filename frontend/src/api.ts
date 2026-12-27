@@ -1,10 +1,36 @@
 import { apiFetch, signedRequest } from './session'
 
+export type ExamStatus = 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED'
+
+export type ExamAssessmentSummary = {
+  expected: number
+  finalized: number
+  absent: number
+  cancelled: number
+}
+
+export type LatestPublication = {
+  version: number
+  publishedAt: string
+  revokedAt: string | null
+}
+
+export type ConfiguredExam = {
+  id: number
+  title: string
+  status: ExamStatus
+  cohortIds: number[]
+  studentCount: number
+  stationCount: number
+  assessments: ExamAssessmentSummary
+  latestPublication: LatestPublication | null
+}
+
 export type Station = {
   id: number
   title: string
   examTitle: string
-  status: 'OPEN' | 'PREPARATION' | 'CLOSED' | 'PUBLISHED'
+  status: ExamStatus
   version: number
 }
 
