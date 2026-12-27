@@ -7,7 +7,6 @@ import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './C
 
 vi.mock('sonner', () => ({
   toast: {
-    success: vi.fn(),
     error: vi.fn(),
   },
 }))
@@ -184,7 +183,7 @@ describe('ChecklistEditor', () => {
     expect(screen.getAllByLabelText('Descrição')).toHaveLength(2)
   })
 
-  it('salva rascunho enviando payload limpo e dispara toast orientando sobre a publicação', async () => {
+  it('salva rascunho enviando payload limpo', async () => {
     const { user, save } = renderEditor({
       initialDrafts: [],
       initialVersions: [],
@@ -213,12 +212,6 @@ describe('ChecklistEditor', () => {
         },
       ],
     })
-    expect(toast.success).toHaveBeenCalledWith(
-      'Rascunho salvo com sucesso.',
-      expect.objectContaining({
-        description: expect.stringContaining('Publicar checklist'),
-      }),
-    )
   })
 
   it('valida regras antes de publicar e permite salvar automaticamente + publicar com confirmação', async () => {
@@ -295,12 +288,6 @@ describe('ChecklistEditor', () => {
       ],
     })
     expect(save).toHaveBeenNthCalledWith(2, '/checklists/77/publication', 'PUT')
-    expect(toast.success).toHaveBeenCalledWith(
-      'Checklist publicado.',
-      expect.objectContaining({
-        description: expect.stringContaining('versão imutável'),
-      }),
-    )
 
     // Retorna para a lista já com o checklist publicado
     expect(screen.getByText('Sutura Simples')).toBeInTheDocument()

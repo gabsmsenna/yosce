@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from './ConfirmDialog'
+import type { PerformManagementAction } from './Management'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -158,7 +159,7 @@ export function ChecklistEditor({
   versions: ChecklistVersion[]
   pending: boolean
   save: <T>(path: string, method: 'POST' | 'PUT', body?: object) => Promise<T>
-  perform: <T>(work: () => Promise<T>, apply: (result: T) => void, success: string) => Promise<void>
+  perform: PerformManagementAction
   update: (draft: ChecklistDraft) => void
 }) {
   const [view, setView] = useState<ViewMode>('list')
@@ -331,13 +332,13 @@ export function ChecklistEditor({
       saved => {
         update(saved)
         openEditor(saved)
-        toast.success('Rascunho salvo com sucesso.', {
-          description:
-            'Quando concluir a edição, clique em "Publicar checklist" para liberá-lo para uso nas estações de prova.',
-          duration: 6000,
-        })
       },
-      'Rascunho salvo.',
+      'Rascunho salvo com sucesso.',
+      {
+        description:
+          'Quando concluir a edição, clique em "Publicar checklist" para liberá-lo para uso nas estações de prova.',
+        duration: 6000,
+      },
     )
   }
 
@@ -395,12 +396,12 @@ export function ChecklistEditor({
       published => {
         update(published)
         resetToList()
-        toast.success('Checklist publicado.', {
-          description: 'A versão imutável já está disponível para vinculação nas estações de prova.',
-          duration: 5000,
-        })
       },
       'Checklist publicado.',
+      {
+        description: 'A versão imutável já está disponível para vinculação nas estações de prova.',
+        duration: 5000,
+      },
     )
   }
 
