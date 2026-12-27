@@ -1,8 +1,10 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
 import Management from './Management'
 import { HttpError, signedRequest } from './session'
+import { Toaster } from '@/components/ui/sonner'
 
 vi.mock('./session', async importOriginal => ({
   ...await importOriginal<typeof import('./session')>(),
@@ -34,6 +36,7 @@ const request = vi.mocked(signedRequest)
 
 beforeEach(() => {
   request.mockReset()
+  toast.dismiss()
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
@@ -50,29 +53,32 @@ afterEach(() => {
 function renderManagement() {
   const sessionEnded = vi.fn()
   render(
-    <Management
-      tenant={1}
-      header={(_, tabs, connection, settings) => (
-        <header>
-          {tabs}
-          {settings && (
-            <button
-              type="button"
-              aria-current={settings.active ? 'page' : undefined}
-              onClick={settings.onOpen}
-            >
-              Configurações
-            </button>
-          )}
-          {connection?.serverUnavailable && (
-            <button type="button" onClick={connection.onRetry}>
-              Servidor indisponível
-            </button>
-          )}
-        </header>
-      )}
-      onSessionEnded={sessionEnded}
-    />,
+    <>
+      <Management
+        tenant={1}
+        header={(_, tabs, connection, settings) => (
+          <header>
+            {tabs}
+            {settings && (
+              <button
+                type="button"
+                aria-current={settings.active ? 'page' : undefined}
+                onClick={settings.onOpen}
+              >
+                Configurações
+              </button>
+            )}
+            {connection?.serverUnavailable && (
+              <button type="button" onClick={connection.onRetry}>
+                Servidor indisponível
+              </button>
+            )}
+          </header>
+        )}
+        onSessionEnded={sessionEnded}
+      />
+      <Toaster customAriaLabel="Notificações" />
+    </>,
   )
   return { sessionEnded, user: userEvent.setup() }
 }
@@ -101,6 +107,38 @@ it('recarrega a gestão quando a consulta inicial falha', async () => {
 })
 
 const emptyAssessments = { expected: 0, finalized: 0, absent: 0, cancelled: 0 }
+
+it.each([
+  { publish: false, title: 'Rascunho salvo com sucesso.', description: /Quando concluir a edição/ },
+  { publish: true, title: 'Checklist publicado.', description: /A versão imutável/ },
+])('exibe uma única confirmação de checklist ao mostrar "$title"', async ({ publish, title, description }) => {
+  const draft = {
+    id: 10,
+    title: 'Checklist de teste',
+    publishedVersionId: null,
+    criteria: [{ label: 'Realiza o procedimento', options: [{ label: 'Sim', points: 1 }, { label: 'Não', points: 0 }] }],
+  }
+  request.mockResolvedValueOnce({ ...overview, drafts: [draft] })
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(publish ? { ...draft, publishedVersionId: 101 } : draft)
+  const { user } = renderManagement()
+
+  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Checklists' }))
+  await user.click(screen.getByRole('button', { name: 'Editar rascunho' }))
+  expect(screen.getByLabelText('Notificações')).toBeEmptyDOMElement()
+  if (publish) {
+    await user.click(screen.getByRole('button', { name: 'Publicar checklist' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirmar publicação' }))
+  } else {
+    await user.click(screen.getByRole('button', { name: 'Salvar rascunho' }))
+  }
+
+  expect(await screen.findByText(description)).toBeInTheDocument()
+  expect(screen.getAllByText(title)).toHaveLength(1)
+  expect(screen.queryAllByText('Rascunho salvo.')).toHaveLength(0)
+})
 
 it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', async () => {
   const title = 'Prova de habilidades práticas'
@@ -161,6 +199,8 @@ it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', a
   expect(screen.queryByRole('dialog', { name: 'Nova prova' })).not.toBeInTheDocument()
   expect(request).toHaveBeenCalledWith(base + '/exams', 'POST', { title, cohortIds: [91, 92] })
   expect(screen.queryByRole('button', { name: 'Abrir prova' })).not.toBeInTheDocument()
+  expect(await within(screen.getByLabelText('Notificações')).findByText('Prova criada em preparação.')).toBeInTheDocument()
+  expect(screen.getAllByText('Prova criada em preparação.')).toHaveLength(1)
 
   await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
   const examRow = await screen.findByRole('button', {
@@ -314,12 +354,15 @@ it('adiciona uma estação com checklist e avaliador usando as turmas da prova',
   await user.type(screen.getByLabelText('Nome da estação'), 'Triagem')
   const checklist = screen.getByRole('combobox', { name: 'Checklist publicado' })
   await chooseOption(user, checklist, 'Acolhimento · versão 1')
+  expect(screen.getByLabelText('Notificações')).toBeEmptyDOMElement()
   expect(add).toBeDisabled()
   await user.click(screen.getByRole('checkbox', { name: 'Avaliador de teste' }))
   expect(add).toBeEnabled()
   await user.click(add)
 
   expect(await screen.findByText('Triagem')).toBeVisible()
+  expect(await within(screen.getByLabelText('Notificações')).findByText('Estação adicionada.')).toBeInTheDocument()
+  expect(screen.getAllByText('Estação adicionada.')).toHaveLength(1)
   expect(screen.getByRole('button', { name: 'Abrir prova' })).toBeEnabled()
   expect(request).toHaveBeenLastCalledWith(base + '/exams/17/stations', 'POST', {
     title: 'Triagem', checklistId: 8, weight: 1, examinerIds: [4],
@@ -363,6 +406,9 @@ it('cria uma turma com os dados acadêmicos e mantém os vínculos ao editar os 
   await chooseOption(user, within(dialog).getByRole('combobox', { name: /Período do curso/ }), '10º período · Internato')
   await user.click(create)
   expect(await screen.findByText('Nenhum estudante vinculado a esta turma.')).toBeVisible()
+  const successMessage = 'Turma "Turma de internato" criada com sucesso.'
+  expect(await within(screen.getByLabelText('Notificações')).findByText(successMessage)).toBeInTheDocument()
+  expect(screen.getAllByText(successMessage)).toHaveLength(1)
   expect(request).toHaveBeenLastCalledWith(base + '/cohorts', 'POST', {
     name: newCohort.name, academicTerm: '2026.2', coursePeriod: 10, code: null,
     clinicalArea: null, subgroup: null, notes: null, studentIds: [],

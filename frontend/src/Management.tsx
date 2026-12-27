@@ -203,7 +203,6 @@ export default function Management({
   const [pending, setPending] = useState(true)
   const [serverUnavailable, setServerUnavailable] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
 
   function isServerFailure(failure: unknown) {
     return unavailable(failure) || (failure instanceof HttpError && failure.status >= 500)
@@ -277,16 +276,14 @@ export default function Management({
     setCohorts(current => current.filter(item => item.id !== cohortId))
   }
 
-  async function perform<T>(work: () => Promise<T>, apply: (result: T) => void, success: string) {
+  const perform: PerformManagementAction = async (work, apply, success, toastOptions) => {
     if (pending) return
     setPending(true)
     setError('')
-    setMessage('')
     try {
       apply(await work())
       setServerUnavailable(false)
-      setMessage(success)
-      toast.success(success)
+      toast.success(success, toastOptions)
     } catch (failure) {
       showError(failure)
     } finally {
@@ -307,7 +304,6 @@ export default function Management({
         activeTabRef.current = nextTab
         setTab(nextTab)
         setError('')
-        setMessage('')
         window.scrollTo(0, 0)
         if (nextTab === 'Provas' && data) {
           void refresh()
@@ -342,7 +338,6 @@ export default function Management({
               activeTabRef.current = 'Configurações'
               setTab('Configurações')
               setError('')
-              setMessage('')
               window.scrollTo(0, 0)
             },
           },
@@ -364,22 +359,17 @@ export default function Management({
                 </p>
               </div>
               <div role="status" className="min-h-6">
-                {pending ? (
+                {pending && (
                   <Badge variant="secondary">
                     <Loader2 className="size-3.5 animate-spin" />
                     Aguarde…
                   </Badge>
-                ) : message ? (
-                  <Badge variant="success">
-                    <CheckCircle2 className="size-3.5" />
-                    {message}
-                  </Badge>
-                ) : null}
+                )}
               </div>
             </div>
           ) : (
             <div role="status" className="sr-only">
-              {pending ? 'Aguarde…' : message}
+              {pending && 'Aguarde…'}
             </div>
           )}
 
@@ -424,7 +414,6 @@ export default function Management({
                     setSelectedExamId(examId)
                     setTab('Provas')
                     setError('')
-                    setMessage('')
                     window.scrollTo(0, 0)
                   }}
                   onSessionEnded={onSessionEnded}
@@ -538,10 +527,17 @@ export default function Management({
   )
 }
 
+export type PerformManagementAction = <T>(
+  work: () => Promise<T>,
+  apply: (result: T) => void,
+  success: string,
+  toastOptions?: { description: string; duration: number },
+) => Promise<void>
+
 type Actions = {
   pending: boolean
   save: Save
-  perform: <T>(work: () => Promise<T>, apply: (result: T) => void, success: string) => Promise<void>
+  perform: PerformManagementAction
 }
 
 type CohortFormState = {
