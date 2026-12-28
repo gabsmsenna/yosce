@@ -43,7 +43,7 @@ class ChecklistDistinctPointsTest {
         dataSource.setPassword(postgres.getPassword());
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
         db = JdbcClient.create(dataSource);
-        management = new ExamManagement(db, new ObjectMapper());
+        management = new ExamManagement(db, new ObjectMapper(), new CohortMembership(db));
     }
 
     @BeforeEach

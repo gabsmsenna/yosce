@@ -18,7 +18,7 @@ def main():
     cohorts_path = management + "/cohorts"
 
     tag = "COH-" + secrets.token_hex(5)
-    s_shared = s_only_a = s_added_later = None
+    s_shared = s_only_a = s_added_later = s_with_cohort = None
     cohort_a = cohort_b = cohort_c = None
     draft = pub = exam = station_1 = station_2 = None
 
@@ -74,6 +74,26 @@ def main():
             "name": f"Turma C {tag}", "academicTerm": "2027.1", "coursePeriod": 10,
             "studentIds": [s_only_a["id"]],
         })
+
+        # Atomic student registration with cohortIds (deduped) + 422 on invalid cohort without orphan student
+        s_with_cohort, _ = coordinator.request(management + "/students", "POST", {
+            "name": f"Vinculado no Cadastro {tag}",
+            "registration": f"{tag}-4",
+            "cohortIds": [cohort_c["id"], cohort_c["id"]],
+        })
+        assert s_with_cohort["cohortIds"] == [cohort_c["id"]]
+        cohorts_after_reg, _ = coordinator.request(cohorts_path)
+        cohort_c_after = next(group for group in cohorts_after_reg if group["id"] == cohort_c["id"])
+        assert s_with_cohort["id"] in cohort_c_after["studentIds"]
+
+        invalid_reg = f"{tag}-INVALID"
+        coordinator.request(management + "/students", "POST", {
+            "name": f"Orfao {tag}",
+            "registration": invalid_reg,
+            "cohortIds": [999999],
+        }, expected=422)
+        overview_after_invalid, _ = coordinator.request(management)
+        assert all(student["registration"] != invalid_reg for student in overview_after_invalid["students"])
 
         members_path = f"{cohorts_path}/{cohort_b['id']}/students"
         for payload in (None, {}, {"studentIds": []}, {"studentIds": [s_added_later["id"], None]},
@@ -190,7 +210,7 @@ def main():
         exam_id = exam["id"] if exam else 0
         station_sql = ",".join(str(s["id"]) for s in (station_1, station_2) if s) or "0"
         cohort_sql = ",".join(str(c["id"]) for c in (cohort_a, cohort_b, cohort_c) if c) or "0"
-        student_sql = ",".join(str(s["id"]) for s in (s_shared, s_only_a, s_added_later) if s) or "0"
+        student_sql = ",".join(str(s["id"]) for s in (s_shared, s_only_a, s_added_later, s_with_cohort) if s) or "0"
         draft_id = draft["id"] if draft else 0
         version_id = pub["publishedVersionId"] if pub else 0
         sql(f"""

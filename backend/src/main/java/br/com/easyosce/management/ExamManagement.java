@@ -22,15 +22,19 @@ import tools.jackson.databind.ObjectMapper;
 class ExamManagement {
     private final JdbcClient db;
     private final ObjectMapper json;
+    private final CohortMembership membership;
     private final SecureRandom random = new SecureRandom();
 
-    ExamManagement(JdbcClient db, ObjectMapper json) {
+    ExamManagement(JdbcClient db, ObjectMapper json, CohortMembership membership) {
         this.db = db;
         this.json = json;
+        this.membership = membership;
     }
 
     record StudentInput(String name, String registration) {}
+    record StudentRegistrationInput(String name, String registration, List<Long> cohortIds) {}
     record Student(long id, String name, String registration, String code) {}
+    record RegisteredStudent(long id, String name, String registration, String code, List<Long> cohortIds) {}
     record Examiner(long id, String name) {}
     record Option(String label, BigDecimal points) {}
     record Criterion(String label, List<Option> options) {}
@@ -127,17 +131,34 @@ class ExamManagement {
     }
 
     Student createStudent(long tenant, StudentInput input) {
-        String name = text(input.name(), 120, "Informe o nome do estudante.");
-        String registration = text(input.registration(), 64, "Informe a matrícula.");
+        RegisteredStudent registered = createStudent(tenant,
+            new StudentRegistrationInput(input == null ? null : input.name(), input == null ? null : input.registration(), List.of()));
+        return new Student(registered.id(), registered.name(), registered.registration(), registered.code());
+    }
+
+    RegisteredStudent createStudent(long tenant, StudentRegistrationInput input) {
+        String name = text(input == null ? null : input.name(), 120, "Informe o nome do estudante.");
+        String registration = text(input == null ? null : input.registration(), 64, "Informe a matrícula.");
+        List<Long> cohortIds = optionalIds(input == null ? null : input.cohortIds(), "Lista de turmas inválida.");
+        List<Long> preparationExams = List.of();
+        if (!cohortIds.isEmpty()) {
+            membership.lockCohorts(tenant, cohortIds);
+            preparationExams = membership.lockPreparationExams(tenant, cohortIds);
+        }
         byte[] bytes = new byte[6];
         random.nextBytes(bytes);
         String code = HexFormat.of().withUpperCase().formatHex(bytes);
-        return db.sql("""
+        Student student = db.sql("""
             insert into student (tenant_id, name, registration, identification_code) values (?, ?, ?, ?)
             on conflict (tenant_id, registration) do nothing
             returning id, name, registration, identification_code as code
             """).params(tenant, name, registration, code).query(Student.class).optional()
             .orElseThrow(() -> conflict("Já existe um estudante com essa matrícula."));
+        if (!cohortIds.isEmpty()) {
+            membership.addMembers(tenant, cohortIds, List.of(student.id()));
+            membership.syncPreparationStations(tenant, preparationExams);
+        }
+        return new RegisteredStudent(student.id(), student.name(), student.registration(), student.code(), cohortIds);
     }
 
     Student updateStudent(long tenant, long id, StudentInput input) {
@@ -480,6 +501,14 @@ class ExamManagement {
             throw invalid(message);
         }
         return values.stream().distinct().toList();
+    }
+
+    private static List<Long> optionalIds(List<Long> values, String message) {
+        if (values == null || values.isEmpty()) return List.of();
+        if (values.size() > 500 || values.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw invalid(message);
+        }
+        return values.stream().distinct().sorted().toList();
     }
 
     private static void requirePreparation(Exam exam) {

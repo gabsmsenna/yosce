@@ -2,6 +2,7 @@ import type { Cohort, ExamStatus } from '@/api'
 import { normalizeSearch } from '@/lib/format'
 
 export type Student = { id: number; name: string; registration: string; code: string }
+export type RegisteredStudent = Student & { cohortIds: number[] }
 
 export type ManagedCohort = Cohort & {
   academicTerm: string
@@ -62,4 +63,14 @@ export function matchesStudent(student: Student, query: string) {
 
 export function cohortsOf(cohorts: ManagedCohort[], studentId: number) {
   return cohorts.filter(group => group.studentIds.includes(studentId))
+}
+
+export function addStudentToCohorts(cohorts: ManagedCohort[], studentId: number, cohortIds: number[]): ManagedCohort[] {
+  if (!cohortIds.length) return cohorts
+  const targets = new Set(cohortIds)
+  return cohorts.map(group => (
+    targets.has(group.id) && !group.studentIds.includes(studentId)
+      ? { ...group, studentIds: [...group.studentIds, studentId].sort((a, b) => a - b) }
+      : group
+  ))
 }

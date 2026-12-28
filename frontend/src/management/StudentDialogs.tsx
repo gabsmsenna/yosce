@@ -1,6 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
 import { AlertCircle, CheckCircle2, Plus } from 'lucide-react'
-import { HttpError } from '@/session'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -9,11 +8,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { SearchField } from '@/components/SearchField'
-import { cohortsOf, matchesStudent, type Actions, type ManagedCohort, type Student } from './shared'
+import { cohortsOf, matchesStudent, type Actions, type ManagedCohort, type RegisteredStudent, type Student } from './shared'
 
 const NO_COHORT = 'NONE'
 
-export type StudentRegistration = { student: Student; cohort?: ManagedCohort; linkFailed: boolean }
+export type StudentRegistration = { student: Student; cohort?: ManagedCohort }
 
 export function StudentFields({ name, registration, onName, onRegistration, showErrors }: {
   name: string
@@ -63,12 +62,11 @@ export function DialogError({ message }: { message?: string }) {
   )
 }
 
-export function NewStudentDialog({ cohorts, initialCohortId, pending, error, save, perform, onClose, onCreated, onLinked }: Actions & {
+export function NewStudentDialog({ cohorts, initialCohortId, pending, error, save, perform, onClose, onCreated }: Actions & {
   cohorts: ManagedCohort[]
   initialCohortId?: number
   onClose: () => void
-  onCreated: (registration: StudentRegistration) => void
-  onLinked: (cohort: ManagedCohort) => void
+  onCreated: (registration: StudentRegistration, cohortIds: number[]) => void
 }) {
   const [name, setName] = useState('')
   const [registration, setRegistration] = useState('')
@@ -84,21 +82,23 @@ export function NewStudentDialog({ cohorts, initialCohortId, pending, error, sav
     setLast(undefined)
     const cohort = cohorts.find(item => String(item.id) === cohortId)
     void perform(
-      async (): Promise<StudentRegistration & { updated?: ManagedCohort }> => {
-        const student = await save<Student>('/students', 'POST', { name, registration })
-        if (!cohort) return { student, linkFailed: false }
-        try {
-          const updated = await save<ManagedCohort>(`/cohorts/${cohort.id}/students`, 'POST', { studentIds: [student.id] })
-          return { student, cohort, updated, linkFailed: false }
-        } catch (failure) {
-          // O cadastro já foi gravado: informar o vínculo pendente evita um segundo cadastro.
-          if (failure instanceof HttpError && failure.status === 401) throw failure
-          return { student, cohort, linkFailed: true }
+      () => save<RegisteredStudent>('/students', 'POST', {
+        name,
+        registration,
+        cohortIds: cohort ? [cohort.id] : [],
+      }),
+      registered => {
+        const student: Student = {
+          id: registered.id,
+          name: registered.name,
+          registration: registered.registration,
+          code: registered.code,
         }
-      },
-      ({ updated, ...result }) => {
-        if (updated) onLinked(updated)
-        onCreated(result)
+        const linkedCohort = registered.cohortIds.length
+          ? cohorts.find(item => item.id === registered.cohortIds[0]) ?? cohort
+          : undefined
+        const result: StudentRegistration = { student, cohort: linkedCohort }
+        onCreated(result, registered.cohortIds)
         if (another) {
           setLast(result)
           setName('')
@@ -122,9 +122,11 @@ export function NewStudentDialog({ cohorts, initialCohortId, pending, error, sav
           <fieldset disabled={pending} className="space-y-5">
             <DialogError message={error} />
             {last && (
-              <Alert variant={last.linkFailed ? 'warning' : 'success'} role="status">
+              <Alert variant="success" role="status">
                 <CheckCircle2 />
-                <AlertDescription>{last.student.name} foi cadastrado{last.linkFailed ? ', mas ficou sem turma' : ''}.</AlertDescription>
+                <AlertDescription>
+                  {last.cohort ? `${last.student.name} foi cadastrado na turma ${last.cohort.name}.` : `${last.student.name} foi cadastrado.`}
+                </AlertDescription>
               </Alert>
             )}
             <StudentFields name={name} registration={registration} onName={setName} onRegistration={setRegistration} showErrors={showErrors} />

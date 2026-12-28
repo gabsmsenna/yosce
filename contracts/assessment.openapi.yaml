@@ -727,7 +727,7 @@ paths:
     - $ref: '#/components/parameters/Tenant'
     post:
       summary: Cadastrar estudante e gerar código
-      description: Disponível para coordenadores com vínculo ativo na instituição.
+      description: Disponível para coordenadores com vínculo ativo na instituição. Permite vincular o estudante atomicamente a uma ou mais turmas da instituição via `cohortIds`.
       security:
       - bearer: []
       responses:
@@ -736,7 +736,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ManagedStudent'
+                $ref: '#/components/schemas/RegisteredStudent'
         '401':
           description: Sessão inválida ou expirada
         '404':
@@ -752,7 +752,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Configuração inválida
+          description: Configuração inválida ou turma indisponível nesta instituição
           content:
             application/problem+json:
               schema:
@@ -762,14 +762,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StudentInput'
+              $ref: '#/components/schemas/StudentRegistrationInput'
   /institutions/{tenant}/management/students/{id}:
     parameters:
     - $ref: '#/components/parameters/Tenant'
     - $ref: '#/components/parameters/ManagedRecord'
     put:
       summary: Editar nome e matrícula do estudante
-      description: Disponível para coordenadores com vínculo ativo na instituição.
+      description: Disponível para coordenadores com vínculo ativo na instituição. Atualiza apenas nome e matrícula; vínculos com turmas são gerenciados pelas rotas `/cohorts/{id}/students`.
       security:
       - bearer: []
       responses:
@@ -2172,6 +2172,27 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+    StudentRegistrationInput:
+      type: object
+      required:
+      - name
+      - registration
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        registration:
+          type: string
+          minLength: 1
+          maxLength: 64
+        cohortIds:
+          type: array
+          maxItems: 500
+          description: Lista opcional de turmas da instituição para vincular o estudante atomicamente no cadastro. IDs duplicados são deduplicados.
+          items:
+            type: integer
+            minimum: 1
     ManagedStudent:
       type: object
       required:
@@ -2195,6 +2216,19 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+    RegisteredStudent:
+      allOf:
+      - $ref: '#/components/schemas/ManagedStudent'
+      - type: object
+        required:
+        - cohortIds
+        properties:
+          cohortIds:
+            type: array
+            description: IDs ordenados e deduplicados das turmas vinculadas no cadastro (vazio quando sem turma).
+            items:
+              type: integer
+              minimum: 1
     ManagedExaminer:
       type: object
       required:

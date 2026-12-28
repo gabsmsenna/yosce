@@ -25,8 +25,8 @@ class ExamManagementController {
     }
 
     @PostMapping("/students")
-    ExamManagement.Student student(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
-                                   @RequestBody ExamManagement.StudentInput input) {
+    ExamManagement.RegisteredStudent student(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                             @RequestBody ExamManagement.StudentRegistrationInput input) {
         return access.coordinate(jwt, tenant, () -> management.createStudent(tenant, input));
     }
 
