@@ -414,6 +414,39 @@ describe('pontuações distintas por critério', () => {
     expect(screen.queryByText(message)).not.toBeInTheDocument()
   })
 
+  it('anuncia o conflito em região live já montada e associa cada campo à mensagem do próprio critério', async () => {
+    const { user } = renderEditor()
+    await openDraft(user)
+    await user.click(screen.getByRole('button', { name: 'Duplicar critério 1' }))
+
+    const liveRegions = [1, 2].map(criterion =>
+      points(1, criterion).closest('fieldset')!.querySelector('[aria-live="polite"]'),
+    )
+    for (const region of liveRegions) {
+      expect(region).toBeInTheDocument()
+      expect(region).toBeEmptyDOMElement()
+    }
+
+    await fillPoints(user, points(2, 1), '2')
+    await fillPoints(user, points(3, 2), '1')
+
+    const conflicts = [
+      { criterion: 1, options: [1, 2], message: 'O critério 1 tem mais de uma opção com 2 pontos.' },
+      { criterion: 2, options: [2, 3], message: 'O critério 2 tem mais de uma opção com 1 ponto.' },
+    ]
+    for (const { criterion, options, message } of conflicts) {
+      const description = screen.getByText(message)
+      expect(description.parentElement).toBe(liveRegions[criterion - 1])
+      expect(document.querySelectorAll(`[id="${description.id}"]`)).toHaveLength(1)
+      for (const option of options) {
+        expect(points(option, criterion)).toHaveAttribute('aria-invalid', 'true')
+        expect(points(option, criterion)).toHaveAttribute('aria-describedby', description.id)
+      }
+    }
+    expect(points(3, 1)).not.toHaveAttribute('aria-describedby')
+    expect(points(1, 2)).not.toHaveAttribute('aria-describedby')
+  })
+
   it('permite trocar pontuações passando por um conflito transitório', async () => {
     const { user, save } = renderEditor({ saveImpl: async (_path, _method, body) => ({ ...sampleDraft, ...body }) as never })
     await openDraft(user)
@@ -444,6 +477,27 @@ describe('pontuações distintas por critério', () => {
     expect(points(2)).toHaveFocus()
     expect(save).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('prioriza a pontuação duplicada sobre o mínimo de opções ao publicar', async () => {
+    const { user, save } = renderEditor()
+    await openDraft(user)
+    await user.click(screen.getByRole('button', { name: 'Duplicar critério 1' }))
+    await user.click(screen.getByRole('button', { name: 'Remover opção 3 do critério 1' }))
+    await user.click(screen.getByRole('button', { name: 'Remover opção 2 do critério 1' }))
+    await fillPoints(user, points(3, 2), '1')
+
+    await user.click(screen.getByRole('button', { name: 'Publicar checklist' }))
+
+    const message = 'O critério 2 tem mais de uma opção com 1 ponto.'
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    expect(points(2, 2)).toHaveFocus()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(save).not.toHaveBeenCalled()
+
+    await fillPoints(user, points(3, 2), '0')
+    await user.click(screen.getByRole('button', { name: 'Publicar checklist' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('O critério 1 precisa ter pelo menos duas opções')
   })
 
   it.each([
@@ -487,6 +541,33 @@ describe('pontuações distintas por critério', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(detail)
     expect(screen.getByLabelText('Título do checklist')).toHaveValue('Dor Torácica Aguda revisada')
     expect(points(1)).toHaveValue(2)
+  })
+
+  it('exibe o erro 422 da publicação após salvar o rascunho e preserva o formulário', async () => {
+    const detail = 'O critério 1 tem mais de uma opção com 1 ponto.'
+    const { user, save } = renderEditor({
+      saveImpl: async (path, _method, body) => {
+        if (path.endsWith('/publication')) throw new HttpError(422, detail)
+        return { ...sampleDraft, ...body } as never
+      },
+    })
+    await openDraft(user)
+    await user.type(screen.getByLabelText('Título do checklist'), ' revisada')
+    await fillPoints(user, points(1), '3')
+
+    await user.click(screen.getByRole('button', { name: 'Publicar checklist' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar publicação' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+    expect(save.mock.calls.map(([path, method]) => [path, method])).toEqual([
+      ['/checklists/10', 'PUT'],
+      ['/checklists/10/publication', 'PUT'],
+    ])
+    await expect(save.mock.results[0].value).resolves.toMatchObject({ title: 'Dor Torácica Aguda revisada' })
+    expect(screen.getByLabelText('Título do checklist')).toHaveValue('Dor Torácica Aguda revisada')
+    expect(points(1)).toHaveValue(3)
+    expect(points(2)).toHaveValue(1)
+    expect(points(3)).toHaveValue(0)
   })
 
   it('não exibe aviso em versão publicada com duplicata legada', async () => {

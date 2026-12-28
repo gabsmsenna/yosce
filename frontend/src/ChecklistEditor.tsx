@@ -400,6 +400,7 @@ export function ChecklistEditor({
     if (formRef.current && !formRef.current.reportValidity()) {
       return
     }
+    if (rejectDuplicatePoints()) return
     if (!title.trim()) {
       failValidation('Informe o título do checklist antes de publicar.')
       return
@@ -415,7 +416,6 @@ export function ChecklistEditor({
       )
       return
     }
-    if (rejectDuplicatePoints()) return
     if (totalMaxPoints <= 0) {
       failValidation('A pontuação máxima do checklist deve ser maior que zero para publicação.')
       return
