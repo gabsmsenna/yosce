@@ -698,3 +698,169 @@ it('diferencia visualmente os estados das provas com tokens de examStatus e exib
   expect(within(prepRow).getByText('Falta configurar')).toBeVisible()
   expect(within(prepRow).getByText('0 estações', { selector: 'div' })).toBeInTheDocument()
 })
+
+it('edita e exclui prova em preparacao e oculta acoes em prova aberta', async () => {
+  const cohortA = {
+    id: 91,
+    name: 'Turma Clínica A',
+    academicTerm: '2026.2',
+    coursePeriod: 6,
+    code: 'MED-6A',
+    clinicalArea: 'Clínica Médica',
+    subgroup: null,
+    notes: null,
+    studentIds: [1, 2],
+  }
+  const cohortB = {
+    id: 92,
+    name: 'Turma Cirurgia B',
+    academicTerm: '2026.2',
+    coursePeriod: 7,
+    code: 'MED-7B',
+    clinicalArea: 'Cirurgia Geral',
+    subgroup: null,
+    notes: null,
+    studentIds: [2, 3, 4],
+  }
+  const prepExam = {
+    id: 17,
+    title: 'OSCE Clínica Inicial',
+    status: 'PREPARATION' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 1,
+    assessments: { expected: 2, finalized: 0, absent: 0, cancelled: 0 },
+    latestPublication: null,
+  }
+  const openExam = {
+    id: 18,
+    title: 'OSCE Já Aberta',
+    status: 'OPEN' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 1,
+    assessments: { expected: 2, finalized: 1, absent: 0, cancelled: 0 },
+    latestPublication: null,
+  }
+  const updatedExam = {
+    ...prepExam,
+    title: 'OSCE Clínica Revisada',
+    cohortIds: [92],
+    studentCount: 3,
+    assessments: { expected: 3, finalized: 0, absent: 0, cancelled: 0 },
+  }
+  const examsOverview = {
+    ...overview,
+    exams: [prepExam, openExam],
+    stations: [
+      { id: 30, examId: 17, title: 'Anamnese', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 2 },
+      { id: 31, examId: 18, title: 'Exame físico', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 2 },
+    ],
+  }
+
+  request
+    .mockResolvedValueOnce(examsOverview)
+    .mockResolvedValueOnce([cohortA, cohortB])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(examsOverview)
+    .mockResolvedValueOnce([cohortA, cohortB])
+    .mockResolvedValueOnce(updatedExam)
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({
+      exam: { id: 18, title: 'OSCE Já Aberta', status: 'OPEN' },
+      stations: [{ id: 31, title: 'Exame físico', weight: 1, checklistId: 8, checklistVersion: 1 }],
+      students: [],
+      counts: { expected: 2, finalized: 1, absent: 0, cancelled: 0, pending: 1 },
+      publications: [],
+      audit: [],
+    })
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce([])
+
+  const { user } = renderManagement()
+  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+
+  await user.click(screen.getByRole('button', { name: 'OSCE Clínica Inicial — Em preparação — Abrir prova' }))
+  expect(screen.getByRole('button', { name: 'Editar prova' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Excluir prova' })).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Editar prova' }))
+  const editDialog = screen.getByRole('dialog', { name: 'Editar prova' })
+  const titleInput = within(editDialog).getByLabelText('Título da prova')
+  expect(titleInput).toHaveValue('OSCE Clínica Inicial')
+  await user.clear(titleInput)
+  await user.type(titleInput, 'OSCE Clínica Revisada')
+  await user.click(within(editDialog).getByRole('checkbox', { name: /Turma Clínica A/ }))
+  await user.click(within(editDialog).getByRole('checkbox', { name: /Turma Cirurgia B/ }))
+  await user.click(within(editDialog).getByRole('button', { name: 'Salvar alterações' }))
+
+  expect(request).toHaveBeenCalledWith(base + '/exams/17', 'PUT', {
+    title: 'OSCE Clínica Revisada',
+    cohortIds: [92],
+  })
+  expect(await screen.findByText('OSCE Clínica Revisada')).toBeVisible()
+  expect(screen.getByText('3 estudantes elegíveis')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Excluir prova' }))
+  const deleteDialog = screen.getByRole('dialog', { name: 'Excluir prova' })
+  expect(within(deleteDialog).getByText(/A estação configurada e os vínculos desta prova/)).toBeVisible()
+  await user.click(within(deleteDialog).getByRole('button', { name: 'Excluir prova' }))
+
+  expect(request).toHaveBeenCalledWith(base + '/exams/17', 'DELETE', undefined)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
+  expect(screen.queryByText('OSCE Clínica Revisada')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'OSCE Já Aberta — Aberta — Acompanhar avaliações' }))
+  expect(screen.queryByRole('button', { name: 'Editar prova' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Excluir prova' })).not.toBeInTheDocument()
+})
+
+it('exibe erro dentro do dialogo de exclusao quando a exclusao falha', async () => {
+  const cohortA = {
+    id: 91,
+    name: 'Turma Clínica A',
+    academicTerm: '2026.2',
+    coursePeriod: 6,
+    code: 'MED-6A',
+    clinicalArea: 'Clínica Médica',
+    subgroup: null,
+    notes: null,
+    studentIds: [1, 2],
+  }
+  const prepExamWithoutStations = {
+    id: 19,
+    title: 'OSCE Sem Estações',
+    status: 'PREPARATION' as const,
+    cohortIds: [91],
+    studentCount: 2,
+    stationCount: 0,
+    assessments: { expected: 0, finalized: 0, absent: 0, cancelled: 0 },
+    latestPublication: null,
+  }
+  const examsOverview = {
+    ...overview,
+    exams: [prepExamWithoutStations],
+    stations: [],
+  }
+
+  request
+    .mockResolvedValueOnce(examsOverview)
+    .mockResolvedValueOnce([cohortA])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(examsOverview)
+    .mockResolvedValueOnce([cohortA])
+    .mockRejectedValueOnce(new HttpError(409, 'A prova já saiu da preparação.'))
+
+  const { user } = renderManagement()
+  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+
+  await user.click(screen.getByRole('button', { name: 'OSCE Sem Estações — Em preparação — Adicionar estação' }))
+  await user.click(screen.getByRole('button', { name: 'Excluir prova' }))
+  const deleteDialog = screen.getByRole('dialog', { name: 'Excluir prova' })
+  expect(within(deleteDialog).getByText(/Esta ação remove a prova em preparação e não pode ser desfeita\./)).toBeVisible()
+
+  await user.click(within(deleteDialog).getByRole('button', { name: 'Excluir prova' }))
+  expect(await within(deleteDialog).findByRole('alert')).toHaveTextContent('A prova já saiu da preparação.')
+})
