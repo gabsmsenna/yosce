@@ -122,10 +122,9 @@ it('abre a ficha com histórico e código e edita os dados do estudante', async 
   expect(await screen.findByRole('heading', { level: 1, name: 'Medicina 2026.2' })).toBeVisible()
 })
 
-it('valida a matrícula, cadastra o estudante e já o coloca na turma', async () => {
-  const gustavo = { id: 4, name: 'Gustavo Prado', registration: 'YOSCE-7', code: 'J1' }
+it('valida a matrícula, cadastra o estudante e já o coloca na turma em uma única requisição', async () => {
+  const gustavo = { id: 4, name: 'Gustavo Prado', registration: 'YOSCE-7', code: 'J1', cohortIds: [91] }
   replies[`POST ${base}/students`] = gustavo
-  replies[`POST ${base}/cohorts/91/students`] = { ...medicina, studentIds: [1, 2, 4] }
   const user = await openSection('Estudantes')
   await user.click(screen.getByRole('button', { name: 'Cadastrar estudante' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Cadastrar estudante' }))
@@ -143,15 +142,28 @@ it('valida a matrícula, cadastra o estudante e já o coloca na turma', async ()
   expect(await screen.findByText('Gustavo Prado foi cadastrado')).toBeVisible()
   expect(screen.getByText('O estudante já está na turma Medicina 2026.2.')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Ver ficha do estudante' })).toBeVisible()
+  expect(within(screen.getByRole('row', { name: /Gustavo Prado/ })).getByRole('cell', { name: 'Medicina 2026.2' })).toBeInTheDocument()
   expect(calls('POST').map(([path, , body]) => [path, body])).toEqual([
-    [`${base}/students`, { name: 'Gustavo Prado', registration: 'YOSCE-7' }],
-    [`${base}/cohorts/91/students`, { studentIds: [4] }],
+    [`${base}/students`, { name: 'Gustavo Prado', registration: 'YOSCE-7', cohortIds: [91] }],
   ])
 })
 
-it('informa quando o cadastro funciona mas o vínculo com a turma falha', async () => {
-  replies[`POST ${base}/students`] = { id: 4, name: 'Gustavo Prado', registration: 'YOSCE-7', code: 'J1' }
-  replies[`POST ${base}/cohorts/92/students`] = () => { throw new HttpError(503, 'Indisponível') }
+it('cadastra estudante sem turma enviando cohortIds vazio', async () => {
+  replies[`POST ${base}/students`] = { id: 4, name: 'Gustavo Prado', registration: 'YOSCE-7', code: 'J1', cohortIds: [] }
+  const user = await openSection('Estudantes')
+  await user.click(screen.getByRole('button', { name: 'Cadastrar estudante' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Cadastrar estudante' }))
+  await user.type(dialog.getByLabelText('Nome completo'), 'Gustavo Prado')
+  await user.type(dialog.getByLabelText('Matrícula'), 'YOSCE-7')
+  await user.click(dialog.getByRole('button', { name: 'Cadastrar estudante' }))
+  expect(await screen.findByText('O estudante ainda não está em nenhuma turma.')).toBeVisible()
+  expect(calls('POST').map(([path, , body]) => [path, body])).toEqual([
+    [`${base}/students`, { name: 'Gustavo Prado', registration: 'YOSCE-7', cohortIds: [] }],
+  ])
+})
+
+it('pré-seleciona a turma ao cadastrar novo estudante a partir da turma e atualiza a lista sem GET extra', async () => {
+  replies[`POST ${base}/students`] = { id: 4, name: 'Gustavo Prado', registration: 'YOSCE-7', code: 'J1', cohortIds: [92] }
   const user = await openSection('Turmas')
   const row = screen.getByRole('row', { name: /Internato 2026.2/ })
   await user.click(within(row).getByRole('button', { name: 'Adicionar estudantes a Internato 2026.2' }))
@@ -160,8 +172,39 @@ it('informa quando o cadastro funciona mas o vínculo com a turma falha', async 
   await user.type(dialog.getByLabelText('Nome completo'), 'Gustavo Prado')
   await user.type(dialog.getByLabelText('Matrícula'), 'YOSCE-7')
   await user.click(dialog.getByRole('button', { name: 'Cadastrar estudante' }))
-  expect(await screen.findByText('Gustavo Prado foi cadastrado, mas ficou sem turma')).toBeVisible()
-  expect(calls('POST')).toHaveLength(2)
+  expect(await screen.findByText('Gustavo Prado foi cadastrado')).toBeVisible()
+  expect(screen.getByText('O estudante já está na turma Internato 2026.2.')).toBeVisible()
+  expect(within(screen.getByRole('row', { name: /Internato 2026.2/ })).getByText('1 estudante')).toBeVisible()
+  expect(calls('POST').map(([path, , body]) => [path, body])).toEqual([
+    [`${base}/students`, { name: 'Gustavo Prado', registration: 'YOSCE-7', cohortIds: [92] }],
+  ])
+})
+
+it('mantém o diálogo aberto com os campos preenchidos quando o cadastro falha com 422 ou 409', async () => {
+  replies[`POST ${base}/students`] = () => { throw new HttpError(422, 'Há turma indisponível nesta instituição.') }
+  const user = await openSection('Estudantes')
+  await user.click(screen.getByRole('button', { name: 'Cadastrar estudante' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Cadastrar estudante' }))
+  await user.type(dialog.getByLabelText('Nome completo'), 'Gustavo Prado')
+  await user.type(dialog.getByLabelText('Matrícula'), 'YOSCE-7')
+  dialog.getByRole('combobox', { name: 'Turma (opcional)' }).focus()
+  await user.keyboard('{Enter}')
+  await user.click(await screen.findByRole('option', { name: 'Medicina 2026.2' }))
+  await user.click(dialog.getByRole('button', { name: 'Cadastrar estudante' }))
+
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Há turma indisponível nesta instituição.')
+  expect(dialog.getByLabelText('Nome completo')).toHaveValue('Gustavo Prado')
+  expect(dialog.getByLabelText('Matrícula')).toHaveValue('YOSCE-7')
+  expect(screen.queryByRole('row', { name: /Gustavo Prado/ })).not.toBeInTheDocument()
+  expect(calls('POST')).toHaveLength(1)
+})
+
+it('oculta o campo de turma no cadastro quando não há turmas cadastradas', async () => {
+  replies[`GET ${base}/cohorts`] = []
+  const user = await openSection('Estudantes')
+  await user.click(screen.getByRole('button', { name: 'Cadastrar estudante' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Cadastrar estudante' }))
+  expect(dialog.queryByRole('combobox', { name: 'Turma (opcional)' })).not.toBeInTheDocument()
 })
 
 it('coloca em turma um estudante que ainda não tem turma', async () => {

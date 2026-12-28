@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, CheckCircle2, GraduationCap, Plus, Search, X } from 'lucide-react'
+import { CheckCircle2, GraduationCap, Plus, Search, X } from 'lucide-react'
 import { PageHeader } from '@/components/PageHeader'
 import { SearchField } from '@/components/SearchField'
 import { StatePanel } from '@/components/StatePanel'
@@ -12,30 +12,24 @@ import { cohortsOf, matchesStudent, type Actions, type LatestExams, type Managed
 
 const grid = 'md:grid-cols-[minmax(0,186fr)_minmax(0,152fr)_minmax(0,204fr)_minmax(0,100fr)_20px] xl:grid-cols-[minmax(0,1.36fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.6fr)_20px]'
 
-export function RegistrationNotice({ registration, onOpenStudent, onAssign, onDismiss }: {
+export function RegistrationNotice({ registration, onOpenStudent, onDismiss }: {
   registration: StudentRegistration
   onOpenStudent: (id: number) => void
-  onAssign: (student: Student) => void
   onDismiss: () => void
 }) {
-  const { student, cohort, linkFailed } = registration
+  const { student, cohort } = registration
   return (
     <div className="relative mb-6">
       <StatePanel
         role="status"
-        icon={linkFailed ? AlertTriangle : CheckCircle2}
-        tone={linkFailed ? 'warning' : 'success'}
-        title={linkFailed ? `${student.name} foi cadastrado, mas ficou sem turma` : `${student.name} foi cadastrado`}
-        action={<>
-          {linkFailed && <Button onClick={() => onAssign(student)}>Colocar em turma</Button>}
-          <Button variant="outline" onClick={() => onOpenStudent(student.id)}>Ver ficha do estudante</Button>
-        </>}
+        icon={CheckCircle2}
+        tone="success"
+        title={`${student.name} foi cadastrado`}
+        action={<Button variant="outline" onClick={() => onOpenStudent(student.id)}>Ver ficha do estudante</Button>}
       >
-        {linkFailed
-          ? `Não foi possível adicionar o estudante à turma ${cohort?.name}. Tente de novo.`
-          : cohort
-            ? `O estudante já está na turma ${cohort.name}.`
-            : 'O estudante ainda não está em nenhuma turma.'}
+        {cohort
+          ? `O estudante já está na turma ${cohort.name}.`
+          : 'O estudante ainda não está em nenhuma turma.'}
       </StatePanel>
       <Button variant="ghost" size="icon" aria-label="Fechar aviso" onClick={onDismiss} className="absolute top-3 right-3"><X /></Button>
     </div>
@@ -43,7 +37,7 @@ export function RegistrationNotice({ registration, onOpenStudent, onAssign, onDi
 }
 
 export function StudentsSection({
-  students, cohorts, latestExams, onReloadExams, onOpenStudent, onAssign, onCreated, onLinked, ...actions
+  students, cohorts, latestExams, onReloadExams, onOpenStudent, onAssign, onCreated, ...actions
 }: Actions & {
   students: Student[]
   cohorts: ManagedCohort[]
@@ -51,8 +45,7 @@ export function StudentsSection({
   onReloadExams: () => void
   onOpenStudent: (id: number) => void
   onAssign: (student: Student) => void
-  onCreated: (student: Student) => void
-  onLinked: (cohort: ManagedCohort) => void
+  onCreated: (student: Student, cohortIds: number[]) => void
 }) {
   const [query, setQuery] = useState('')
   const [cohortFilter, setCohortFilter] = useState('ALL')
@@ -83,7 +76,6 @@ export function StudentsSection({
         <RegistrationNotice
           registration={registration}
           onOpenStudent={onOpenStudent}
-          onAssign={student => { setRegistration(undefined); onAssign(student) }}
           onDismiss={() => setRegistration(undefined)}
         />
       )}
@@ -171,8 +163,7 @@ export function StudentsSection({
           cohorts={cohorts}
           initialCohortId={activeCohort?.id}
           onClose={() => setCreating(false)}
-          onCreated={result => { onCreated(result.student); setRegistration(result) }}
-          onLinked={onLinked}
+          onCreated={(result, cohortIds) => { onCreated(result.student, cohortIds); setRegistration(result) }}
         />
       )}
     </>

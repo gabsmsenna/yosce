@@ -20,7 +20,7 @@ import { CohortsSection } from './management/CohortsSection'
 import { AssignCohortDialog, DialogError } from './management/StudentDialogs'
 import { StudentSheet } from './management/StudentSheet'
 import { StudentsSection } from './management/StudentsSection'
-import type { Actions, LatestExam, LatestExams, ManagedCohort, PerformManagementAction, Student } from './management/shared'
+import { addStudentToCohorts, type Actions, type LatestExam, type LatestExams, type ManagedCohort, type PerformManagementAction, type Student } from './management/shared'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -227,6 +227,13 @@ export default function Management({
     if (next === 'Provas' && data) void refresh()
   }
 
+  function registerStudent(student: Student, cohortIds: number[]) {
+    upsertStudent(student)
+    if (cohortIds.length) {
+      setCohorts(current => addStudentToCohorts(current, student.id, cohortIds))
+    }
+  }
+
   const openStudent = data?.students.find(student => student.id === openStudentId)
   const actions: Actions = { pending, error, save, perform }
   const peopleProps = {
@@ -236,7 +243,7 @@ export default function Management({
     onReloadExams: () => void loadLatestExams(),
     onOpenStudent: setOpenStudentId,
     onAssign: (student: Student) => { setError(''); setAssigning(student) },
-    onCreated: upsertStudent,
+    onCreated: registerStudent,
   }
 
   return (
@@ -298,7 +305,7 @@ export default function Management({
         )}
 
         {data && view === 'Estudantes' && (
-          <StudentsSection {...peopleProps} students={data.students} onLinked={upsertCohort} />
+          <StudentsSection {...peopleProps} students={data.students} />
         )}
 
         {data && view === 'Turmas' && (

@@ -34,7 +34,7 @@ function deletionEffect(cohort: ManagedCohort, cohorts: ManagedCohort[]) {
 }
 
 export function CohortsSection({
-  cohorts, students, selectedId, onSelect, latestExams, onReloadExams, onOpenStudent, onAssign, onCreated, onUpdated, onRemoved, ...actions
+  cohorts, students, selectedId, onSelect, latestExams, onReloadExams, onOpenStudent, onCreated, onUpdated, onRemoved, ...actions
 }: Actions & {
   cohorts: ManagedCohort[]
   students: Student[]
@@ -43,8 +43,7 @@ export function CohortsSection({
   latestExams: LatestExams
   onReloadExams: () => void
   onOpenStudent: (id: number) => void
-  onAssign: (student: Student) => void
-  onCreated: (student: Student) => void
+  onCreated: (student: Student, cohortIds: number[]) => void
   onUpdated: (cohort: ManagedCohort) => void
   onRemoved: (id: number) => void
 }) {
@@ -155,7 +154,6 @@ export function CohortsSection({
             <RegistrationNotice
               registration={registration}
               onOpenStudent={onOpenStudent}
-              onAssign={student => { setRegistration(undefined); onAssign(student) }}
               onDismiss={() => setRegistration(undefined)}
             />
           )}
@@ -221,7 +219,6 @@ export function CohortsSection({
             <RegistrationNotice
               registration={registration}
               onOpenStudent={onOpenStudent}
-              onAssign={student => { setRegistration(undefined); onAssign(student) }}
               onDismiss={() => setRegistration(undefined)}
             />
           )}
@@ -357,8 +354,7 @@ export function CohortsSection({
           cohorts={cohorts}
           initialCohortId={newStudentIn}
           onClose={() => setNewStudentIn(undefined)}
-          onCreated={result => { onCreated(result.student); setRegistration(result) }}
-          onLinked={onUpdated}
+          onCreated={(result, cohortIds) => { onCreated(result.student, cohortIds); setRegistration(result) }}
         />
       )}
       {deleting && (

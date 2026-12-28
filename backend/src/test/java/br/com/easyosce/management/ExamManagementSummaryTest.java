@@ -57,7 +57,7 @@ class ExamManagementSummaryTest {
         db = JdbcClient.create(dataSource);
         transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         ObjectMapper json = new ObjectMapper();
-        management = new ExamManagement(db, json);
+        management = new ExamManagement(db, json, new CohortMembership(db));
         resultsService = new ExamResultsService(db, json);
         reports = new ExamReportsService(db, resultsService, json);
     }
