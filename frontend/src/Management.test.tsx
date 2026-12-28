@@ -141,6 +141,33 @@ it.each([
   expect(screen.queryAllByText('Rascunho salvo.')).toHaveLength(0)
 })
 
+it('exibe o erro 422 do checklist uma única vez, dentro do editor, e preserva o formulário', async () => {
+  const detail = 'O critério 1 tem mais de uma opção com 1 ponto.'
+  const draft = {
+    id: 10,
+    title: 'Checklist de teste',
+    publishedVersionId: null,
+    criteria: [{ label: 'Realiza o procedimento', options: [{ label: 'Sim', points: 1 }, { label: 'Não', points: 0 }] }],
+  }
+  request.mockResolvedValueOnce({ ...overview, drafts: [draft] })
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(emptyDashboard)
+    .mockRejectedValueOnce(new HttpError(422, detail))
+  const { user } = renderManagement()
+
+  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Checklists' }))
+  await user.click(screen.getByRole('button', { name: 'Editar rascunho' }))
+  const title = screen.getByLabelText('Título do checklist')
+  await user.type(title, ' revisado')
+  await user.click(screen.getByRole('button', { name: 'Salvar rascunho' }))
+
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(detail)
+  expect(title.closest('form')).toContainElement(alert)
+  expect(title).toHaveValue('Checklist de teste revisado')
+})
+
 it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', async () => {
   const title = 'Prova de habilidades práticas'
   const group = { academicTerm: '2026.2', coursePeriod: 6, code: null, clinicalArea: null, subgroup: null, notes: null }

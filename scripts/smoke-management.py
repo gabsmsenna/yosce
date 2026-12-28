@@ -72,17 +72,22 @@ def main():
         for criteria in (None, [None], [{"label": "Critério", "options": None}],
                          [{"label": "Critério", "options": [None]}]):
             coordinator.request(draft_path, "PUT", {**checklist, "criteria": criteria}, expected=422)
+        for points, shown in ((1, "1 ponto"), (0, "0 pontos"), (0.5, "0,5 pontos")):
+            duplicated = {**checklist, "criteria": [*checklist["criteria"], {"label": "Pontuação repetida", "options": [
+                {"label": "Primeira", "points": points}, {"label": "Segunda", "points": points}]}]}
+            for path, method in ((management + "/checklists", "POST"), (draft_path, "PUT")):
+                problem, _ = coordinator.request(path, method, duplicated, expected=422)
+                assert problem["detail"] == f"O critério 2 tem mais de uma opção com {shown}.", problem
         unchanged = coordinator.request(management)[0]["drafts"]
+        assert sum(row["title"] == tag for row in unchanged) == 1
         assert next(row for row in unchanged if row["id"] == draft["id"]) == draft
 
-        for options in ([{"label": "Única opção", "points": 1}],
-                        [{"label": "Primeira", "points": 0}, {"label": "Segunda", "points": 0}]):
-            coordinator.request(draft_path, "PUT", {
-                **checklist, "criteria": [{"label": "Critério", "options": options}],
-            })
-            coordinator.request(draft_path + "/publication", "PUT", expected=422)
-            current = coordinator.request(management)[0]["drafts"]
-            assert next(row for row in current if row["id"] == draft["id"])["publishedVersionId"] is None
+        coordinator.request(draft_path, "PUT", {
+            **checklist, "criteria": [{"label": "Critério", "options": [{"label": "Única opção", "points": 1}]}],
+        })
+        coordinator.request(draft_path + "/publication", "PUT", expected=422)
+        current = coordinator.request(management)[0]["drafts"]
+        assert next(row for row in current if row["id"] == draft["id"])["publishedVersionId"] is None
 
         coordinator.request(draft_path, "PUT", checklist)
         published, _ = coordinator.request(draft_path + "/publication", "PUT")

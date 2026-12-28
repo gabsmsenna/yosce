@@ -276,7 +276,7 @@ export default function Management({
     setCohorts(current => current.filter(item => item.id !== cohortId))
   }
 
-  const perform: PerformManagementAction = async (work, apply, success, toastOptions) => {
+  const perform: PerformManagementAction = async (work, apply, success, toastOptions, onInvalid) => {
     if (pending) return
     setPending(true)
     setError('')
@@ -285,7 +285,12 @@ export default function Management({
       setServerUnavailable(false)
       toast.success(success, toastOptions)
     } catch (failure) {
-      showError(failure)
+      if (onInvalid && failure instanceof HttpError && failure.status === 422) {
+        onInvalid(failure.message)
+        toast.error(failure.message)
+      } else {
+        showError(failure)
+      }
     } finally {
       setPending(false)
     }
@@ -521,6 +526,7 @@ export type PerformManagementAction = <T>(
   apply: (result: T) => void,
   success: string,
   toastOptions?: { description: string; duration: number },
+  onInvalid?: (detail: string) => void,
 ) => Promise<void>
 
 type Actions = {

@@ -829,7 +829,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Configuração inválida
+          description: >-
+            Configuração inválida, inclusive quando um critério tem mais de uma opção com a mesma pontuação.
+            Nesse caso, o detail informa a posição do critério, a partir de 1, e o valor repetido.
           content:
             application/problem+json:
               schema:
@@ -876,7 +878,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Configuração inválida
+          description: >-
+            Configuração inválida, inclusive quando um critério tem mais de uma opção com a mesma pontuação.
+            Nesse caso, o detail informa a posição do critério, a partir de 1, e o valor repetido.
           content:
             application/problem+json:
               schema:
@@ -917,7 +921,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Configuração inválida
+          description: >-
+            Configuração inválida, inclusive quando um critério tem mais de uma opção com a mesma pontuação.
+            Nesse caso, o detail informa a posição do critério, a partir de 1, e o valor repetido.
           content:
             application/problem+json:
               schema:
@@ -2127,6 +2133,9 @@ components:
                 maxLength: 240
               options:
                 type: array
+                description: >-
+                  Opções do mesmo critério precisam ter pontuações diferentes. A comparação é numérica:
+                  1, 1.0 e 1.00 são iguais. Critérios distintos podem repetir pontuações.
                 items:
                   type: object
                   required:
@@ -2173,6 +2182,10 @@ components:
                 maxLength: 240
               options:
                 type: array
+                description: >-
+                  Opções do mesmo critério precisam ter pontuações diferentes. A comparação é numérica:
+                  1, 1.0 e 1.00 são iguais. Critérios distintos podem repetir pontuações.
+                  Checklists salvos antes desta regra podem conter repetições.
                 items:
                   type: object
                   required:

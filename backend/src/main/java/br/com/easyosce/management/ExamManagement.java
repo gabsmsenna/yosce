@@ -394,10 +394,12 @@ class ExamManagement {
             List<Option> options = criterion.options().stream().map(option -> {
                 if (option == null) throw invalid("Preencha a opção de resposta.");
                 return new Option(text(option.label(), 120, "Informe o texto da opção."),
-                    decimal(option.points(), new BigDecimal("999999.99"), "Informe pontos válidos com até duas casas decimais."));
+                    ChecklistRules.storedPoints(decimal(option.points(), new BigDecimal("999999.99"),
+                        "Informe pontos válidos com até duas casas decimais.")));
             }).toList();
             return new Criterion(label, options);
         }).toList();
+        ChecklistRules.requireDistinctPoints(criteria);
         return new ChecklistInput(title, criteria);
     }
 
@@ -406,6 +408,7 @@ class ExamManagement {
         if (criteria.stream().anyMatch(criterion -> criterion.options().size() < 2)) {
             throw invalid("Cada critério precisa de pelo menos duas opções.");
         }
+        ChecklistRules.requireDistinctPoints(criteria);
         if (criteria.stream().flatMap(criterion -> criterion.options().stream()).noneMatch(option -> option.points().signum() > 0)) {
             throw invalid("A pontuação máxima deve ser maior que zero.");
         }

@@ -3,7 +3,8 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
-import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
+import { ChecklistEditor, duplicatePointIssues, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
+import { HttpError } from './session'
 
 vi.mock('sonner', () => ({
   toast: {
@@ -73,8 +74,13 @@ function renderEditor({
         versions={versions}
         pending={false}
         save={save as <T>(path: string, method: 'POST' | 'PUT', body?: object) => Promise<T>}
-        perform={async (work, apply) => {
-          apply(await work())
+        perform={async (work, apply, _success, _toastOptions, onInvalid) => {
+          try {
+            apply(await work())
+          } catch (failure) {
+            if (!onInvalid || !(failure instanceof HttpError) || failure.status !== 422) throw failure
+            onInvalid(failure.message)
+          }
         }}
         update={updated => {
           setDrafts(current => [updated, ...current.filter(item => item.id !== updated.id)])
@@ -348,5 +354,152 @@ describe('ChecklistEditor', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Checklists da instituição' })).toBeVisible()
     const viewButton = screen.getByRole('button', { name: /Visualizar/i })
     expect(viewButton).toHaveClass('border')
+  })
+})
+
+describe('duplicatePointIssues', () => {
+  const criterion = (...points: (number | '')[]) => ({
+    label: 'Critério',
+    options: points.map(value => ({ label: 'Opção', points: value })),
+  })
+
+  it('compara pontuações numericamente dentro de cada critério e ignora campos vazios', () => {
+    expect(duplicatePointIssues([])).toEqual([])
+    expect(duplicatePointIssues([criterion(1, 0), criterion(1, 0), criterion('', '', 1)])).toEqual([])
+    expect(duplicatePointIssues([criterion(0, 0.01, 0.5, 0.51, 1, 2, 10, 999999.99)])).toEqual([])
+    expect(duplicatePointIssues([criterion(0.1 + 0.2, 0.3)])).toHaveLength(1)
+    expect(duplicatePointIssues([criterion(1, 0), criterion(1, 0.5, 1, 0, 0.5)])).toEqual([
+      {
+        criterion: 1,
+        options: [0, 1, 2, 4],
+        message: 'O critério 2 tem mais de uma opção com 1 ponto e 0,5 pontos.',
+      },
+    ])
+  })
+})
+
+describe('pontuações distintas por critério', () => {
+  const points = (option: number, criterion = 1) =>
+    screen.getByLabelText(`Pontos da opção ${option} do critério ${criterion}`)
+
+  async function fillPoints(user: ReturnType<typeof renderEditor>['user'], input: HTMLElement, value: string) {
+    await user.clear(input)
+    await user.type(input, value)
+  }
+
+  async function openDraft(user: ReturnType<typeof renderEditor>['user']) {
+    await user.click(screen.getByRole('button', { name: /Editar rascunho/i }))
+  }
+
+  it('sinaliza os campos em conflito em tempo real e remove o aviso após a correção', async () => {
+    const { user } = renderEditor()
+    await openDraft(user)
+    expect(points(1)).not.toHaveAttribute('aria-invalid')
+
+    await fillPoints(user, points(2), '2.00')
+
+    const message = 'O critério 1 tem mais de uma opção com 2 pontos.'
+    for (const input of [points(1), points(2)]) {
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+      expect(input).toHaveClass('aria-invalid:border-destructive')
+      expect(input).toHaveAccessibleDescription(message)
+    }
+    expect(points(3)).not.toHaveAttribute('aria-invalid')
+    expect(points(3)).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByText(message).closest('[aria-live="polite"]')).toBeInTheDocument()
+
+    await fillPoints(user, points(2), '1')
+    expect(points(1)).not.toHaveAttribute('aria-invalid')
+    expect(points(2)).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+  })
+
+  it('permite trocar pontuações passando por um conflito transitório', async () => {
+    const { user, save } = renderEditor({ saveImpl: async (_path, _method, body) => ({ ...sampleDraft, ...body }) as never })
+    await openDraft(user)
+
+    await fillPoints(user, points(1), '1')
+    expect(points(2)).toHaveAttribute('aria-invalid', 'true')
+    await fillPoints(user, points(2), '2')
+    expect(points(1)).toHaveValue(1)
+    expect(points(2)).toHaveValue(2)
+    expect(points(1)).not.toHaveAttribute('aria-invalid')
+
+    await user.click(screen.getByRole('button', { name: 'Salvar rascunho' }))
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it.each(['Salvar rascunho', 'Publicar checklist'])('bloqueia %s e foca o primeiro campo inválido', async action => {
+    const { user, save } = renderEditor()
+    await openDraft(user)
+    await fillPoints(user, points(3), '1')
+
+    const button = screen.getByRole('button', { name: action })
+    expect(button).toBeEnabled()
+    await user.click(button)
+
+    const message = 'O critério 1 tem mais de uma opção com 1 ponto.'
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    expect(toast.error).toHaveBeenCalledWith(message)
+    expect(points(2)).toHaveFocus()
+    expect(save).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { preset: 'Sim / Não', added: 3 },
+    { preset: 'Realizado / Parcial / Não Realizado', added: 4 },
+  ])('adiciona opção sem conflito ao modelo $preset', async ({ preset, added }) => {
+    const { user } = renderEditor({ initialDrafts: [], initialVersions: [] })
+    await user.click(screen.getByRole('button', { name: /Novo checklist/i }))
+    await user.click(screen.getByRole('button', { name: preset }))
+
+    await user.click(screen.getByRole('button', { name: 'Adicionar opção' }))
+    expect(points(added)).toHaveValue(2)
+    await user.click(screen.getByRole('button', { name: 'Adicionar opção' }))
+    expect(points(added + 1)).toHaveValue(3)
+    expect(screen.queryByText(/mais de uma opção/)).not.toBeInTheDocument()
+  })
+
+  it('aceita a mesma pontuação em critérios distintos', async () => {
+    const { user, save } = renderEditor({ saveImpl: async (_path, _method, body) => ({ ...sampleDraft, ...body }) as never })
+    await openDraft(user)
+    await user.click(screen.getByRole('button', { name: 'Duplicar critério 1' }))
+
+    expect(points(1, 2)).toHaveValue(2)
+    expect(points(1, 2)).not.toHaveAttribute('aria-invalid')
+    await user.click(screen.getByRole('button', { name: 'Salvar rascunho' }))
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    { action: 'Salvar rascunho', confirm: false },
+    { action: 'Publicar checklist', confirm: true },
+  ])('exibe o erro 422 da API ao acionar $action sem perder o formulário', async ({ action, confirm }) => {
+    const detail = 'O critério 1 tem mais de uma opção com 1 ponto.'
+    const { user } = renderEditor({ saveImpl: async () => { throw new HttpError(422, detail) } })
+    await openDraft(user)
+    await user.type(screen.getByLabelText('Título do checklist'), ' revisada')
+
+    await user.click(screen.getByRole('button', { name: action }))
+    if (confirm) await user.click(screen.getByRole('button', { name: 'Confirmar publicação' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail)
+    expect(screen.getByLabelText('Título do checklist')).toHaveValue('Dor Torácica Aguda revisada')
+    expect(points(1)).toHaveValue(2)
+  })
+
+  it('não exibe aviso em versão publicada com duplicata legada', async () => {
+    const { user } = renderEditor({
+      initialDrafts: [{
+        ...samplePublishedDraft,
+        criteria: [{ label: 'Legado', options: [{ label: 'A', points: 1 }, { label: 'B', points: 1 }] }],
+      }],
+    })
+    await user.click(screen.getByRole('button', { name: /Visualizar/i }))
+
+    expect(points(1)).toBeDisabled()
+    expect(points(1)).not.toHaveAttribute('aria-invalid')
+    expect(screen.queryByText(/mais de uma opção/)).not.toBeInTheDocument()
   })
 })
