@@ -56,9 +56,15 @@ function renderManagement() {
     <>
       <Management
         tenant={1}
-        header={(_, tabs, connection, settings) => (
+        header={(_, menu, connection, settings) => (
           <header>
-            {tabs}
+            <nav aria-label={menu.label}>
+              {menu.items.map(item => (
+                <button key={item.id} type="button" aria-current={menu.active === item.id ? 'page' : undefined} onClick={() => menu.onSelect(item.id)}>
+                  {item.label}
+                </button>
+              ))}
+            </nav>
             {settings && (
               <button
                 type="button"
@@ -83,18 +89,22 @@ function renderManagement() {
   return { sessionEnded, user: userEvent.setup() }
 }
 
+function menuItem(name: string) {
+  return within(screen.getByRole('navigation', { name: 'Preparação da prova' })).getByRole('button', { name })
+}
+
 it('recarrega a gestão quando a consulta inicial falha', async () => {
   request.mockRejectedValueOnce(new HttpError(503, 'Gestão temporariamente indisponível.'))
     .mockResolvedValueOnce([]).mockResolvedValueOnce(overview).mockResolvedValueOnce([])
     .mockResolvedValueOnce(emptyDashboard)
   const { user, sessionEnded } = renderManagement()
 
-  expect(screen.getByRole('status')).toHaveClass('sr-only')
+  expect(screen.getByRole('status', { name: 'Carregando dados da instituição' })).toBeVisible()
   expect(await screen.findByRole('alert')).toHaveTextContent('Gestão temporariamente indisponível.')
   expect(screen.getByRole('button', { name: 'Servidor indisponível' })).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+  await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Servidor indisponível' })).not.toBeInTheDocument()
   expect(sessionEnded).not.toHaveBeenCalled()
@@ -125,8 +135,8 @@ it.each([
     .mockResolvedValueOnce(publish ? { ...draft, publishedVersionId: 101 } : draft)
   const { user } = renderManagement()
 
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Checklists' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Checklists'))
   await user.click(screen.getByRole('button', { name: 'Editar rascunho' }))
   expect(screen.getByLabelText('Notificações')).toBeEmptyDOMElement()
   if (publish) {
@@ -155,8 +165,8 @@ it('exibe o erro 422 do checklist uma única vez, dentro do editor, e preserva o
     .mockRejectedValueOnce(new HttpError(422, detail))
   const { user } = renderManagement()
 
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Checklists' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Checklists'))
   await user.click(screen.getByRole('button', { name: 'Editar rascunho' }))
   const title = screen.getByLabelText('Título do checklist')
   await user.type(title, ' revisado')
@@ -197,8 +207,8 @@ it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', a
     .mockResolvedValueOnce({ ...overview, exams: [createdExam] })
     .mockResolvedValueOnce(cohortList)
   const { user } = renderManagement()
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Provas'))
   expect(screen.queryByLabelText('Título da prova')).not.toBeInTheDocument()
 
   await user.click(screen.getAllByRole('button', { name: /Nova prova/i })[0])
@@ -223,8 +233,8 @@ it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', a
   await user.click(create)
   expect(await screen.findByRole('button', { name: 'Voltar para provas' })).toBeVisible()
   expect(screen.getByText(title)).toBeVisible()
-  expect(screen.queryByText('Em preparação', { exact: true })).not.toBeInTheDocument()
-  expect(screen.getByText('Turma A, Turma B')).toBeVisible()
+  expect(screen.getByText('Em preparação', { exact: true })).toBeVisible()
+  expect(screen.getByText('Turma A, Turma B · 3 estudantes · 0 estações')).toBeVisible()
   expect(screen.queryByRole('dialog', { name: 'Nova prova' })).not.toBeInTheDocument()
   expect(request).toHaveBeenCalledWith(base + '/exams', 'POST', { title, cohortIds: [91, 92] })
   expect(screen.queryByRole('button', { name: 'Abrir prova' })).not.toBeInTheDocument()
@@ -259,8 +269,8 @@ it('abre detalhe da prova ao clicar na linha inteira e executa refresh silencios
     .mockResolvedValueOnce(initialOverview)
     .mockResolvedValueOnce([])
   const { user } = renderManagement()
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Provas'))
 
   const rowButton = screen.getByRole('button', {
     name: 'Prova prática — Em preparação — Adicionar estação',
@@ -314,12 +324,8 @@ it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar'
     .mockResolvedValueOnce([cohort])
 
   const { user } = renderManagement()
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Provas' }))
-
-  const main = document.querySelector('main')
-  expect(main).toHaveClass('pt-6')
-  expect(screen.getByRole('tabpanel', { name: 'Provas' })).toHaveClass('mt-0')
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Provas'))
 
   const prepFilter = screen.getByRole('button', { name: /Em preparação\s*1/i })
   await user.click(prepFilter)
@@ -331,8 +337,6 @@ it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar'
 
   await user.click(screen.getByRole('button', { name: 'OSCE Clínica Médica — Em preparação — Abrir prova' }))
   expect(screen.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
-  expect(main).toHaveClass('pt-8')
-  expect(screen.getByRole('tabpanel', { name: 'Provas' })).toHaveClass('mt-6')
 
   await user.click(screen.getByRole('button', { name: 'Voltar para provas' }))
   expect(await screen.findByRole('button', { name: /Em preparação\s*1/i })).toHaveAttribute('aria-pressed', 'true')
@@ -387,8 +391,8 @@ it('adiciona uma estação com checklist e avaliador usando as turmas da prova',
       examiners: initialOverview.examiners,
     })
   const { user } = renderManagement()
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Provas'))
   await user.click(screen.getByRole('button', { name: 'Prova prática — Em preparação — Abrir prova' }))
   const add = screen.getByRole('button', { name: 'Adicionar estação' })
   expect(add).toBeDisabled()
@@ -443,8 +447,9 @@ const belo = { id: 2, name: 'Belo Lima', registration: 'M-02', code: 'OSCE-BELO'
 const carla = { id: 3, name: 'Carla Dias', registration: 'M-03', code: 'OSCE-CARLA' }
 
 async function showCohorts(user: ReturnType<typeof userEvent.setup>) {
-  expect(await screen.findByText('Provas configuradas')).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Turmas' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Turmas'))
+  expect(request).toHaveBeenLastCalledWith(base + '/students/latest-exams')
 }
 
 async function chooseOption(user: ReturnType<typeof userEvent.setup>, control: HTMLElement, name: string) {
@@ -453,12 +458,17 @@ async function chooseOption(user: ReturnType<typeof userEvent.setup>, control: H
   await user.click(await screen.findByRole('option', { name }))
 }
 
+async function openAction(user: ReturnType<typeof userEvent.setup>, cohortName: string, action: string) {
+  await user.click(screen.getByRole('button', { name: `Ações da turma ${cohortName}` }))
+  await user.click(screen.getByRole('button', { name: action }))
+}
+
 it('cria uma turma com os dados acadêmicos e mantém os vínculos ao editar os metadados', async () => {
   const newCohort = { ...cohort, id: 92, name: 'Turma de internato', coursePeriod: 10, code: null, clinicalArea: null,
     subgroup: null, notes: null, studentIds: [],
   }
   request.mockResolvedValueOnce({ ...overview, students: [ana] }).mockResolvedValueOnce([cohort])
-    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(emptyDashboard).mockResolvedValueOnce([])
     .mockResolvedValueOnce(newCohort).mockResolvedValueOnce({ ...cohort, name: 'Clínica revisada', code: null })
   const { user } = renderManagement()
   await showCohorts(user)
@@ -470,7 +480,7 @@ it('cria uma turma com os dados acadêmicos e mantém os vínculos ao editar os 
   expect(within(dialog).getByLabelText(/Semestre letivo/)).toHaveValue('2026.2')
   await chooseOption(user, within(dialog).getByRole('combobox', { name: /Período do curso/ }), '10º período · Internato')
   await user.click(create)
-  expect(await screen.findByText('Nenhum estudante vinculado a esta turma.')).toBeVisible()
+  expect(await screen.findByText('Turma de internato está vazia')).toBeVisible()
   const successMessage = 'Turma "Turma de internato" criada com sucesso.'
   expect(await within(screen.getByLabelText('Notificações')).findByText(successMessage)).toBeInTheDocument()
   expect(screen.getAllByText(successMessage)).toHaveLength(1)
@@ -480,7 +490,7 @@ it('cria uma turma com os dados acadêmicos e mantém os vínculos ao editar os 
   })
 
   await user.click(screen.getByRole('button', { name: 'Voltar para turmas' }))
-  await user.click(screen.getByRole('button', { name: 'Editar turma Turma Clínica A' }))
+  await openAction(user, cohort.name, 'Editar turma')
   dialog = screen.getByRole('dialog', { name: 'Editar turma' })
   const nameInput = within(dialog).getByLabelText(/Nome da turma/)
   expect(nameInput).toHaveValue(cohort.name)
@@ -489,7 +499,7 @@ it('cria uma turma com os dados acadêmicos e mantém os vínculos ao editar os 
   await user.clear(within(dialog).getByLabelText('Código / Sigla'))
   await user.click(within(dialog).getByRole('button', { name: 'Salvar alterações' }))
   expect(await screen.findByText('Ana Souza')).toBeVisible()
-  expect(screen.getByText('Clínica revisada')).toBeVisible()
+  expect(screen.getByRole('heading', { level: 1, name: 'Clínica revisada' })).toBeVisible()
   expect(request).toHaveBeenLastCalledWith(base + '/cohorts/91', 'PUT', {
     name: 'Clínica revisada', academicTerm: cohort.academicTerm, coursePeriod: cohort.coursePeriod,
     code: null, clinicalArea: cohort.clinicalArea, subgroup: cohort.subgroup, notes: cohort.notes, studentIds: [ana.id],
@@ -501,120 +511,121 @@ it('combina filtros de turma e limpa a busca sem perder os registros', async () 
     cohort,
     { ...cohort, id: 92, name: 'Turma Básica', code: null, coursePeriod: 2, studentIds: [] },
     { ...cohort, id: 93, name: 'Estágio Supervisionado', code: 'INT', academicTerm: '2027.1', coursePeriod: 10 },
-  ]).mockResolvedValueOnce(emptyDashboard)
+  ]).mockResolvedValueOnce(emptyDashboard).mockResolvedValueOnce([])
   const { user } = renderManagement()
   await showCohorts(user)
-  const search = screen.getByLabelText('Buscar turmas')
+  const search = screen.getByLabelText('Buscar por nome, código ou área')
   await user.type(search, 'clinica a')
-  expect(screen.getByRole('button', { name: 'Editar turma Turma Clínica A' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Editar turma Turma Básica' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Turma Clínica A' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Turma Básica' })).not.toBeInTheDocument()
   await user.clear(search)
 
   await chooseOption(user, screen.getByRole('combobox', { name: 'Filtrar por semestre letivo' }), '2026.2')
   await chooseOption(user, screen.getByRole('combobox', { name: 'Filtrar por ciclo de formação' }), 'Ciclo Clínico (5º–8º)')
   await chooseOption(user, screen.getByRole('combobox', { name: 'Filtrar por ocupação' }), 'Sem estudantes')
-  expect(screen.getByText('Nenhuma turma encontrada para os filtros aplicados.')).toBeVisible()
+  expect(screen.getByText('Nenhuma turma nestes filtros')).toBeVisible()
   await chooseOption(user, screen.getByRole('combobox', { name: 'Filtrar por ocupação' }), 'Com estudantes')
-  expect(screen.getByRole('button', { name: 'Editar turma Turma Clínica A' })).toBeVisible()
-  expect(screen.queryByRole('button', { name: 'Editar turma Estágio Supervisionado' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Turma Clínica A' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Estágio Supervisionado' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
-  expect(screen.getByRole('button', { name: 'Editar turma Estágio Supervisionado' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Editar turma Turma Básica' })).toBeVisible()
-  expect(request).toHaveBeenCalledTimes(3)
+  expect(screen.getByRole('button', { name: 'Estágio Supervisionado' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Turma Básica' })).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(4)
 })
 
 it('envia apenas estudantes selecionados e exige confirmação para remover um vínculo', async () => {
   request.mockResolvedValueOnce({ ...overview, students: [ana, belo, carla] }).mockResolvedValueOnce([cohort])
-    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(emptyDashboard).mockResolvedValueOnce([])
     .mockResolvedValueOnce({ ...cohort, studentIds: [1, 3] })
     .mockResolvedValueOnce({ ...cohort, studentIds: [3] })
   const { user } = renderManagement()
   await showCohorts(user)
-  await user.click(screen.getByRole('button', { name: 'Alunos' }))
-  expect(screen.getByRole('button', { name: 'Adicionar à turma' })).toBeDisabled()
-  await user.click(screen.getByText('Selecionar estudantes por nome ou matrícula...'))
-  expect(screen.queryByRole('option', { name: /Ana Souza/ })).not.toBeInTheDocument()
-  await user.click(screen.getByRole('option', { name: /Belo Lima/ }))
-  await user.click(screen.getByRole('option', { name: /Carla Dias/ }))
-  expect(screen.getByRole('button', { name: 'Adicionar (2)' })).toBeEnabled()
-  await user.click(screen.getByRole('option', { name: /Belo Lima/ }))
-  await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('button', { name: 'Adicionar à turma' }))
-  expect(await screen.findByText('Carla Dias', { exact: true })).toBeVisible()
-  expect(screen.queryByText('Belo Lima', { exact: true })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: cohort.name }))
+  await user.click(screen.getByRole('button', { name: 'Adicionar estudantes' }))
+  let dialog = screen.getByRole('dialog', { name: 'Adicionar estudantes' })
+  expect(within(dialog).getByRole('button', { name: 'Adicionar estudantes' })).toBeDisabled()
+  expect(within(dialog).queryByRole('checkbox', { name: /Ana Souza/ })).not.toBeInTheDocument()
+  await user.click(within(dialog).getByRole('checkbox', { name: /Belo Lima/ }))
+  await user.click(within(dialog).getByRole('checkbox', { name: /Carla Dias/ }))
+  expect(within(dialog).getByRole('button', { name: 'Adicionar 2 estudantes' })).toBeEnabled()
+  await user.click(within(dialog).getByRole('checkbox', { name: /Belo Lima/ }))
+  await user.click(within(dialog).getByRole('button', { name: 'Adicionar 1 estudante' }))
+  expect(await screen.findByRole('button', { name: carla.name })).toBeVisible()
+  expect(screen.queryByText(belo.name)).not.toBeInTheDocument()
   expect(request).toHaveBeenLastCalledWith(base + '/cohorts/91/students', 'POST', { studentIds: [carla.id] })
 
-  const anaRow = screen.getByText(ana.name).closest('li')!
-  await user.click(within(anaRow).getByRole('button', { name: 'Remover da turma' }))
-  let dialog = screen.getByRole('dialog', { name: 'Remover estudante da turma' })
-  await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
-  expect(anaRow).toBeVisible()
-  expect(request).toHaveBeenCalledTimes(4)
+  await user.click(screen.getByRole('button', { name: 'Remover Ana Souza da turma' }))
+  dialog = screen.getByRole('dialog', { name: 'Remover Ana Souza da turma?' })
+  await user.click(within(dialog).getByRole('button', { name: 'Manter na turma' }))
+  expect(screen.getByRole('button', { name: ana.name })).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(5)
 
-  await user.click(within(anaRow).getByRole('button', { name: 'Remover da turma' }))
-  dialog = screen.getByRole('dialog', { name: 'Remover estudante da turma' })
+  await user.click(screen.getByRole('button', { name: 'Remover Ana Souza da turma' }))
+  dialog = screen.getByRole('dialog', { name: 'Remover Ana Souza da turma?' })
   await user.click(within(dialog).getByRole('button', { name: 'Remover da turma' }))
-  expect(screen.queryByText(ana.name)).not.toBeInTheDocument()
-  expect(screen.getByText(carla.name)).toBeVisible()
+  expect(screen.queryByRole('button', { name: ana.name })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: carla.name })).toBeVisible()
   expect(request).toHaveBeenLastCalledWith(base + '/cohorts/91/students/1', 'DELETE', undefined)
 })
 
 it('mantém a turma vinculada quando a exclusão é recusada e remove uma turma livre', async () => {
   const free = { ...cohort, id: 92, name: 'Turma sem estação', studentIds: [] }
   request.mockResolvedValueOnce(overview).mockResolvedValueOnce([cohort, free])
-    .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce(emptyDashboard).mockResolvedValueOnce([])
     .mockRejectedValueOnce(new HttpError(409, 'Esta turma já está vinculada a uma estação e não pode ser removida.'))
     .mockResolvedValueOnce(undefined)
   const { user } = renderManagement()
   await showCohorts(user)
-  const remove = async (name: string, confirm: boolean) => {
-    await user.click(screen.getByRole('button', { name: 'Excluir turma ' + name }))
-    await user.click(within(screen.getByRole('dialog', { name: 'Excluir turma' }))
-      .getByRole('button', { name: confirm ? 'Excluir turma' : 'Cancelar' }))
+  const remove = async (name: string, button: string) => {
+    await openAction(user, name, 'Excluir turma')
+    await user.click(within(screen.getByRole('dialog', { name: `Excluir a turma ${name}?` })).getByRole('button', { name: button }))
   }
-  await remove(cohort.name, false)
-  expect(request).toHaveBeenCalledTimes(3)
-  await remove(cohort.name, true)
-  const dialog = screen.getByRole('dialog', { name: 'Excluir turma' })
-  expect(dialog).toBeVisible()
-  await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+  await remove(cohort.name, 'Manter turma')
+  expect(request).toHaveBeenCalledTimes(4)
+  await remove(cohort.name, 'Excluir turma')
+  const dialog = screen.getByRole('dialog', { name: `Excluir a turma ${cohort.name}?` })
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('já está vinculada a uma estação')
+  await user.click(within(dialog).getByRole('button', { name: 'Manter turma' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('já está vinculada a uma estação')
-  expect(screen.getByRole('button', { name: 'Excluir turma ' + cohort.name })).toBeVisible()
-  await remove(free.name, true)
-  expect(screen.queryByRole('button', { name: 'Excluir turma ' + free.name })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Excluir turma ' + cohort.name })).toBeVisible()
+  expect(screen.getByRole('button', { name: cohort.name })).toBeVisible()
+  await remove(free.name, 'Excluir turma')
+  expect(screen.queryByRole('button', { name: free.name })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: cohort.name })).toBeVisible()
   expect(request).toHaveBeenLastCalledWith(base + '/cohorts/92', 'DELETE', undefined)
 })
 
-it('exibe H1 contextual por seção, mantém 5 abas principais e acessa Política via Configurações', async () => {
+it('exibe H1 contextual por seção, mantém 5 itens no menu e acessa Política via Configurações', async () => {
   request
     .mockResolvedValueOnce(overview)
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce(emptyDashboard)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([])
     .mockResolvedValueOnce(overview)
     .mockResolvedValueOnce([])
     .mockResolvedValueOnce({ showCriteria: true, showWeights: false, showObservations: true, updatedBy: null, updatedAt: null })
   const { user } = renderManagement()
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
+  expect(within(screen.getByRole('navigation', { name: 'Preparação da prova' })).getAllByRole('button').map(item => item.textContent)).toEqual([
     'Dashboard',
-    'Estudantes',
-    'Turmas',
-    'Checklists',
     'Provas',
+    'Checklists',
+    'Turmas',
+    'Estudantes',
   ])
 
-  await user.click(screen.getByRole('tab', { name: 'Estudantes' }))
+  await user.click(menuItem('Estudantes'))
   expect(screen.getByRole('heading', { level: 1, name: 'Estudantes' })).toBeVisible()
 
-  await user.click(screen.getByRole('tab', { name: 'Turmas' }))
+  await user.click(menuItem('Turmas'))
   expect(screen.getByRole('heading', { level: 1, name: 'Turmas' })).toBeVisible()
 
-  await user.click(screen.getByRole('tab', { name: 'Checklists' }))
+  await user.click(menuItem('Checklists'))
   expect(screen.getByRole('heading', { level: 1, name: 'Checklists' })).toBeVisible()
 
-  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  await user.click(menuItem('Provas'))
   expect(screen.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
 
   await user.click(screen.getByRole('button', { name: 'Configurações' }))
@@ -680,18 +691,18 @@ it('diferencia visualmente os estados das provas com tokens de examStatus e exib
     .mockResolvedValueOnce([cohort])
 
   const { user } = renderManagement()
-  expect(await screen.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Provas' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
+  await user.click(menuItem('Provas'))
 
   const prepRow = screen.getByRole('button', { name: 'Prova preparação — Em preparação — Adicionar estação' })
   const openRow = screen.getByRole('button', { name: 'Prova aberta — Aberta — Acompanhar avaliações' })
   const closedRow = screen.getByRole('button', { name: 'Prova encerrada — Encerrada — Publicar resultados' })
   const publishedRow = screen.getByRole('button', { name: 'Prova publicada — Publicada — Ver resultados' })
 
-  expect(within(prepRow).getByText('Em preparação')).toHaveClass('bg-[#EBEFEF]', 'text-[#263E50]')
-  expect(within(openRow).getByText('Aberta')).toHaveClass('bg-[#ECFDF5]', 'border-[#A7F3D0]', 'text-[#047857]')
-  expect(within(closedRow).getByText('Encerrada')).toHaveClass('bg-[#FFFBEB]', 'border-[#FDE68A]', 'text-[#92400E]')
-  expect(within(publishedRow).getByText('Publicada')).toHaveClass('bg-[#E7EEF1]', 'border-[#C4D4DB]', 'text-[#263E50]')
+  expect(within(prepRow).getByText('Em preparação')).toHaveClass('bg-secondary', 'text-foreground')
+  expect(within(openRow).getByText('Aberta')).toHaveClass('bg-success-soft', 'text-success')
+  expect(within(closedRow).getByText('Encerrada')).toHaveClass('bg-warning-soft', 'text-warning')
+  expect(within(publishedRow).getByText('Publicada')).toHaveClass('bg-accent', 'text-primary')
 
   expect(within(openRow).getByTitle('Turma Clínica A · 2 estações')).toBeVisible()
   expect(within(openRow).getByText('4 de 10 avaliações')).toBeVisible()

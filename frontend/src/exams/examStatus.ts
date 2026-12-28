@@ -5,29 +5,24 @@ import { cn } from '@/lib/utils'
 export type ExamStatusToken = {
   label: string
   badgeClass: string
-  dotClass: string
 }
 
 export const EXAM_STATUS_META: Record<ExamStatus, ExamStatusToken> = {
   PREPARATION: {
     label: 'Em preparação',
-    badgeClass: 'border-[#D6DFE3] bg-[#EBEFEF] text-[#263E50]',
-    dotClass: 'bg-[#49606E]',
+    badgeClass: 'bg-secondary text-foreground',
   },
   OPEN: {
     label: 'Aberta',
-    badgeClass: 'border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]',
-    dotClass: 'bg-[#047857]',
+    badgeClass: 'bg-success-soft text-success',
   },
   CLOSED: {
     label: 'Encerrada',
-    badgeClass: 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]',
-    dotClass: 'bg-[#B45309]',
+    badgeClass: 'bg-warning-soft text-warning',
   },
   PUBLISHED: {
     label: 'Publicada',
-    badgeClass: 'border-[#C4D4DB] bg-[#E7EEF1] text-[#263E50]',
-    dotClass: 'bg-[#23374D]',
+    badgeClass: 'bg-accent text-primary',
   },
 }
 
@@ -43,15 +38,11 @@ export function ExamStatusBadge({
     'span',
     {
       className: cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium leading-4 whitespace-nowrap',
+        'inline-flex items-center rounded-full px-3 py-1 text-[13px] leading-[18px] font-semibold whitespace-nowrap',
         token.badgeClass,
         className,
       ),
     },
-    createElement('span', {
-      'aria-hidden': 'true',
-      className: cn('size-1.5 shrink-0 rounded-full', token.dotClass),
-    }),
     token.label,
   )
 }

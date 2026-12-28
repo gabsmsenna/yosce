@@ -14,9 +14,9 @@ import { cn } from './lib/utils'
 
 const number = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
 const outcomes = {
-  complete: { label: 'Realizado', icon: CircleCheck, button: 'border-station-action bg-station-action text-white', card: 'border-station-action', summary: 'bg-emerald-50 text-emerald-900' },
-  partial: { label: 'Parcial', icon: Contrast, button: 'border-evaluation-partial bg-evaluation-partial text-white', card: 'border-evaluation-partial', summary: 'bg-amber-50 text-amber-950' },
-  zero: { label: 'Não realizado', icon: CircleX, button: 'border-evaluation-zero bg-evaluation-zero text-white', card: 'border-evaluation-zero', summary: 'bg-red-50 text-red-950' },
+  complete: { label: 'Realizado', icon: CircleCheck, button: 'border-station-action bg-station-action text-white', card: 'border-station-action', summary: 'bg-success-soft text-success' },
+  partial: { label: 'Parcial', icon: Contrast, button: 'border-evaluation-partial bg-evaluation-partial text-white', card: 'border-evaluation-partial', summary: 'bg-warning-soft text-warning' },
+  zero: { label: 'Não realizado', icon: CircleX, button: 'border-evaluation-zero bg-evaluation-zero text-white', card: 'border-evaluation-zero', summary: 'bg-destructive-soft text-destructive' },
 }
 
 function outcome(points: number, maximum: number) {
@@ -279,7 +279,7 @@ export function EvaluationReview({ assessment, summary, notes, busy, blocked, on
         </div>
       )}
       <p className="text-sm text-muted-foreground">Após a confirmação, a avaliação ficará disponível apenas para consulta.</p>
-      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {error && <p role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">{error}</p>}
     </ConfirmDialog>
   )
 }
@@ -302,8 +302,8 @@ export function EvaluationStudentPicker({ current, roster, notice, loading, canO
       <Button autoFocus variant="outline" onClick={onClose}>Voltar ao checklist</Button>
       {target && <Button disabled={loading || !canOpen} onClick={() => onOpen(target)}>{target.finalizedAt ? 'Revisar avaliação' : 'Abrir avaliação'}</Button>}
     </>}>
-      {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
-      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {notice && <p role="status" className="rounded-lg bg-success-soft p-3 text-sm text-success">{notice}</p>}
+      {error && <p role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">{error}</p>}
       {loading && !roster && <p role="status" className="text-sm text-muted-foreground">Carregando estudantes…</p>}
       {!roster && error && <Button variant="outline" disabled={loading || !canOpen} onClick={onRetry}>Tentar novamente</Button>}
       {roster && !roster.length && <p className="text-sm text-muted-foreground">Nenhum estudante disponível para esta estação.</p>}

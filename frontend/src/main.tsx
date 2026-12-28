@@ -1,20 +1,16 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   AlertCircle,
   ArrowLeft,
-  Building2,
   Check,
   ChevronDown,
   ChevronRight,
   Loader2,
   Lock,
-  LogOut,
   RefreshCw,
   Search,
-  Settings,
-  SlidersHorizontal,
   UserCheck,
   Users,
 } from 'lucide-react'
@@ -28,11 +24,12 @@ import {
 import type { DraftScope, PreparedDraft } from './offlineDraft'
 import Management from './Management'
 import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashboard'
-import type { ExaminerNavigation, ExaminerSection } from './ExaminerDashboard'
+import type { ExaminerSection } from './ExaminerDashboard'
 import { ConfirmDialog } from './ConfirmDialog'
 import { AssessmentWorkspace, EvaluationReview, EvaluationStudentPicker, evaluationSummary } from './AssessmentWorkspace'
-import { ConnectionStatus, resolveConnectionState, type ConnectionState } from './components/ConnectionStatus'
-import darkLogo from './assets/yosce-dark.webp'
+import { AppShell } from './components/AppShell'
+import { AppHeader, type AppMenu, type HeaderConnection, type HeaderSettings } from './components/AppHeader'
+import { resolveConnectionState } from './components/ConnectionStatus'
 import { Login } from './Login'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -40,7 +37,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/sonner'
@@ -57,284 +53,6 @@ type FinalizedAssessment = {
 const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const savingAnswer = 'Salvando resposta…'
 
-function subscribeToConnection(onChange: () => void) {
-  window.addEventListener('online', onChange)
-  window.addEventListener('offline', onChange)
-  return () => {
-    window.removeEventListener('online', onChange)
-    window.removeEventListener('offline', onChange)
-  }
-}
-
-type HeaderConnection = {
-  state?: ConnectionState
-  serverUnavailable?: boolean
-  onRetry?: () => void
-}
-
-type HeaderSettings = {
-  active: boolean
-  onOpen: () => void
-}
-
-function Header({
-  institution,
-  onSwitch,
-  onLogout,
-  busy,
-  home,
-  roleAction,
-  onRole,
-  navigation,
-  sectionNavigation,
-  accountEmail,
-  connection,
-  settings,
-}: {
-  institution?: string
-  onSwitch?: () => void
-  onLogout?: () => void
-  busy?: boolean
-  home?: boolean
-  roleAction?: string
-  onRole?: () => void
-  navigation?: ExaminerNavigation
-  sectionNavigation?: ReactNode
-  accountEmail?: string | null
-  connection?: HeaderConnection
-  settings?: HeaderSettings
-}) {
-  const [confirmExit, setConfirmExit] = useState(false)
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
-  const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine)
-  const hasManagementMenu = sectionNavigation != null
-  const hasDashboardMenu = hasManagementMenu || Boolean(navigation?.onNavigate)
-  const connected = navigation?.connected ?? online
-  const showAccount = Boolean(onLogout && (hasManagementMenu || navigation))
-  const hasMobileMenu = Boolean(showAccount || settings || onRole || onSwitch || onLogout)
-  const brand = <img src={darkLogo} width={340} height={112} className="h-auto w-24 max-w-full shrink-0 max-sm:w-20" alt="yosce" />
-  const institutionLabel = institution ?? (home ? 'Demonstração · Dados fictícios' : '')
-  const actionClass = cn(
-    'border-white/20 bg-white/8 text-white hover:border-white/30 hover:bg-white/15 active:bg-white/20',
-    hasDashboardMenu && 'max-sm:gap-1.5 max-sm:px-2.5 max-sm:text-xs',
-  )
-  const connectionState =
-    connection?.state ??
-    navigation?.connectionState ??
-    resolveConnectionState({
-      online: connected,
-      serverUnavailable: connection?.serverUnavailable,
-      offlineDraft: navigation?.offlineDraft,
-    })
-  const retryConnection = connection?.onRetry ?? navigation?.onRetryConnection
-  const showConnectionStatus = Boolean(hasManagementMenu || navigation)
-  const initials = accountEmail?.split('@')[0].split(/[._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toLocaleUpperCase('pt-BR')
-  const accountIdentity = showAccount && (
-    <div className="flex min-w-0 items-center gap-2.5 text-white">
-      <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/10 text-xs font-semibold">
-        {initials || (hasManagementMenu ? 'C' : 'A')}
-      </span>
-      <span className="grid min-w-0 leading-tight">
-        <span className="text-xs font-semibold">{hasManagementMenu ? 'Acesso do coordenador' : 'Acesso do avaliador'}</span>
-        {accountEmail && <span className="max-w-48 truncate text-xs text-white/75" title={accountEmail}>{accountEmail}</span>}
-      </span>
-    </div>
-  )
-
-  return (
-    <header className="bg-primary text-primary-foreground [--ring:#fff]">
-      <div className={cn(
-        'mx-auto flex min-h-14 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:min-h-16 sm:px-6 sm:py-2.5',
-        hasDashboardMenu && 'max-sm:flex-nowrap max-sm:gap-x-2',
-      )}>
-        {home ? <a href="/" className="block w-fit shrink-0 rounded-sm">{brand}</a> : brand}
-        {sectionNavigation ?? (navigation?.onNavigate && (
-          <nav aria-label="Painel do avaliador" className="header-navigation">
-            {examinerSections.map(({ id, label, icon: Icon }) => (
-              <button
-                type="button"
-                key={id}
-                aria-current={navigation.section === id ? 'page' : undefined}
-                onClick={() => navigation.onNavigate?.(id)}
-                disabled={busy}
-                className="header-navigation-item"
-              >
-                <Icon aria-hidden className="size-4 shrink-0 max-sm:size-[18px]" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </nav>
-        ))}
-        <div className={cn(
-          'hidden flex-wrap items-center gap-2 sm:flex',
-          hasDashboardMenu && 'xl:ml-auto',
-        )}>
-          <span className="max-w-48 text-xs font-medium text-white/85 wrap-anywhere">
-            {institutionLabel}
-          </span>
-          {showConnectionStatus && (
-            <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} />
-          )}
-          {accountIdentity && (
-            <div className="flex min-w-0 max-w-56 items-center border-l border-white/15 pl-3">{accountIdentity}</div>
-          )}
-          {settings && (
-            <Button
-              variant="outline"
-              onClick={settings.onOpen}
-              disabled={busy}
-              aria-label="Configurações"
-              title="Configurações"
-              aria-current={settings.active ? 'page' : undefined}
-              className={cn(
-                actionClass,
-                settings.active && 'border-white/40 bg-white/20',
-              )}
-            >
-              <Settings />
-              <span className="hidden lg:inline">Configurações</span>
-            </Button>
-          )}
-          {onRole && (
-            <Button variant="outline" onClick={onRole} disabled={busy} className={actionClass}>
-              <SlidersHorizontal /> {roleAction}
-            </Button>
-          )}
-          {onSwitch && (
-            <Button variant="outline" onClick={onSwitch} disabled={busy} aria-label="Trocar instituição" title="Trocar instituição" className={actionClass}>
-              <Building2 /> <span className="hidden md:inline">Trocar instituição</span>
-            </Button>
-          )}
-          {onLogout && (
-            <Button variant="outline" onClick={() => setConfirmExit(true)} disabled={busy} className={actionClass}>
-              <LogOut /> Sair
-            </Button>
-          )}
-        </div>
-        <div className="flex min-w-0 items-center gap-2 sm:hidden">
-          {showConnectionStatus && (
-            <ConnectionStatus state={connectionState} onRetry={retryConnection} retrying={busy} announce={false} />
-          )}
-          {hasMobileMenu && (
-            <Popover open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-label="Menu da conta"
-                  title="Menu da conta"
-                  className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-50"
-                >
-                  {initials || (hasManagementMenu ? 'C' : 'A')}
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-64 space-y-2 p-3">
-                <div className="space-y-0.5 px-1">
-                  <p className="text-xs font-semibold text-foreground">
-                    {hasManagementMenu ? 'Acesso do coordenador' : 'Acesso do avaliador'}
-                  </p>
-                  {accountEmail && (
-                    <p className="truncate text-xs text-muted-foreground" title={accountEmail}>
-                      {accountEmail}
-                    </p>
-                  )}
-                  {institutionLabel && (
-                    <p className="text-xs text-muted-foreground wrap-anywhere">{institutionLabel}</p>
-                  )}
-                </div>
-                <Separator />
-                <div className="flex flex-col gap-1">
-                  {settings && (
-                    <Button
-                      type="button"
-                      variant={settings.active ? 'secondary' : 'ghost'}
-                      className="min-h-11 w-full justify-start text-foreground"
-                      onClick={() => {
-                        setAccountMenuOpen(false)
-                        settings.onOpen()
-                      }}
-                    >
-                      <Settings className="size-4" />
-                      Configurações
-                    </Button>
-                  )}
-                  {onRole && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="min-h-11 w-full justify-start text-foreground"
-                      onClick={() => {
-                        setAccountMenuOpen(false)
-                        onRole()
-                      }}
-                    >
-                      <SlidersHorizontal className="size-4" />
-                      {roleAction}
-                    </Button>
-                  )}
-                  {onSwitch && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="min-h-11 w-full justify-start text-foreground"
-                      onClick={() => {
-                        setAccountMenuOpen(false)
-                        onSwitch()
-                      }}
-                    >
-                      <Building2 className="size-4" />
-                      Trocar instituição
-                    </Button>
-                  )}
-                  {onLogout && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="min-h-11 w-full justify-start text-destructive hover:bg-red-50 hover:text-destructive"
-                      onClick={() => {
-                        setAccountMenuOpen(false)
-                        setConfirmExit(true)
-                      }}
-                    >
-                      <LogOut className="size-4" />
-                      Sair
-                    </Button>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
-          )}
-        </div>
-      </div>
-      {navigation && !navigation.connected && (
-        <p role="status" className="border-t border-white/15 bg-foreground px-4 py-2.5 text-sm text-white/90">
-          <span className="mx-auto block max-w-6xl sm:px-6">
-            {navigation.offlineDraft
-              ? 'Você está sem conexão. Confira o estado do rascunho antes de sair da tela.'
-              : 'Você está sem conexão. Reconecte para abrir outra avaliação ou atualizar o painel.'}
-          </span>
-        </p>
-      )}
-      {confirmExit && onLogout && (
-        <ConfirmDialog
-          title="Deseja sair da plataforma?"
-          onClose={() => setConfirmExit(false)}
-          actions={<>
-            <Button autoFocus variant="outline" onClick={() => setConfirmExit(false)}>Continuar conectado</Button>
-            <Button onClick={() => { setConfirmExit(false); onLogout() }}>Sair agora</Button>
-          </>}
-        >
-          <p className="text-sm text-muted-foreground">
-            {navigation?.offlineDraft
-              ? 'Confira se suas respostas foram sincronizadas antes de sair. Você precisará entrar novamente.'
-              : 'Você precisará entrar novamente para acessar suas estações.'}
-          </p>
-        </ConfirmDialog>
-      )}
-    </header>
-  )
-}
-
 function AssessmentApp({
   request,
   tenant,
@@ -345,7 +63,7 @@ function AssessmentApp({
 }: {
   request: ApiRequest
   tenant?: number
-  header: (busy: boolean, navigation: ExaminerNavigation) => React.ReactNode
+  header: (busy: boolean, menu: AppMenu, connection: HeaderConnection) => React.ReactNode
   onSessionEnded?: (message: string) => void
   scope?: DraftScope
   offlineStart?: PreparedDraft
@@ -749,17 +467,23 @@ function AssessmentApp({
       }
     : loadDashboard
 
-  const navigation: ExaminerNavigation = {
-    section,
-    connected,
-    offlineDraft: Boolean(prepared) && !expired,
-    connectionState,
-    onRetryConnection: retryConnection,
-    onNavigate: station || assessment ? undefined : next => {
+  const menu: AppMenu = {
+    label: 'Painel do avaliador',
+    items: examinerSections,
+    active: section,
+    onSelect: id => {
+      const next = id as ExaminerSection
+      if (station) backToStations()
       setSection(next)
       setError('')
-      if (next !== section) window.scrollTo(0, 0)
+      window.scrollTo(0, 0)
     },
+  }
+  const headerConnection: HeaderConnection = {
+    connected,
+    offlineDraft: Boolean(prepared) && !expired,
+    state: connectionState,
+    onRetry: retryConnection,
   }
 
   const consultation = tenant && (
@@ -808,7 +532,7 @@ function AssessmentApp({
                 type="button"
                 disabled={busy}
                 onClick={() => review(item.stationId, item.studentId)}
-                className="flex w-full cursor-pointer items-center justify-between gap-4 bg-card px-4 py-3.5 text-left transition-colors duration-150 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex w-full cursor-pointer items-center justify-between gap-4 bg-card px-4 py-3.5 text-left transition-colors duration-150 hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="truncate text-sm font-medium text-foreground">
@@ -832,25 +556,25 @@ function AssessmentApp({
 
   if (expired && !connected && prepared) {
     return (
-      <div className="min-h-screen bg-background">
-        {header(busy, navigation)}
-        <main className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6">
+      <AppShell>
+        {header(busy, { ...menu, disabled: true }, headerConnection)}
+        <main className="page-content">
           <Alert variant="warning" role="status">
             <Lock />
             <AlertDescription>O acesso offline expirou. Reconecte para recuperar a avaliação.</AlertDescription>
           </Alert>
         </main>
-      </div>
+      </AppShell>
     )
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {!assessment && header(busy, navigation)}
+    <AppShell>
+      {!assessment && header(busy, menu, headerConnection)}
 
       <main
         hidden={Boolean(assessment)}
-        className={cn('mx-auto w-full px-4 pt-8 sm:px-6 sm:py-10', station ? 'max-w-4xl pb-16' : 'max-w-6xl dashboard-content')}
+        className="page-content"
       >
         {error && (
           <Alert variant="destructive" role="alert" className="mb-6">
@@ -904,7 +628,7 @@ function AssessmentApp({
                     <div className="space-y-2">
                       <Label htmlFor="student-filter">Filtrar por nome ou matrícula</Label>
                       <div className="relative">
-                        <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-400" />
+                        <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
                         <Input
                           id="student-filter"
                           type="search"
@@ -940,7 +664,7 @@ function AssessmentApp({
                               }}
                               className={cn(
                                 'flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
-                                selected ? 'bg-accent text-accent-foreground' : 'bg-card hover:bg-zinc-50',
+                                selected ? 'bg-accent text-accent-foreground' : 'bg-card hover:bg-accent/50',
                               )}
                             >
                               <div className="min-w-0 space-y-0.5">
@@ -1096,7 +820,7 @@ function AssessmentApp({
                       value={notesDraft}
                       onChange={e => setNotesDraft(e.target.value)}
                       placeholder="Registre observações relevantes sobre o desempenho do estudante..."
-                      className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-zinc-50"
+                      className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-accent/50"
                     />
                     <div className="flex items-center justify-between gap-3">
                       <span className="text-xs text-muted-foreground">{notesDirty ? 'Salve a observação para voltar ou trocar de estudante.' : `${notesDraft.length} / 2000`}</span>
@@ -1188,7 +912,7 @@ function AssessmentApp({
           )}
         </>
       )}
-    </div>
+    </AppShell>
   )
 }
 
@@ -1314,23 +1038,16 @@ function AuthenticatedApp() {
           setCoordinate(!coordinate)
         }
       : undefined
-  const header = (
-    sectionBusy = false,
-    navigation?: ExaminerNavigation,
-    sectionNavigation?: ReactNode,
-    connection?: HeaderConnection,
-    settings?: HeaderSettings,
-  ) => (
-    <Header
+  const header = (sectionBusy = false, menu?: AppMenu, connection?: HeaderConnection, settings?: HeaderSettings) => (
+    <AppHeader
       institution={institution?.name}
       accountEmail={currentAccountEmail()}
       onSwitch={switchInstitution}
-      roleAction={coordinate ? 'Avaliar' : 'Preparar prova'}
+      role={coordinate ? 'coordinator' : 'examiner'}
       onRole={changeRole}
       onLogout={institutions || institution ? () => void exit() : undefined}
       busy={pending || sectionBusy}
-      navigation={navigation}
-      sectionNavigation={sectionNavigation}
+      menu={menu}
       connection={connection}
       settings={settings}
     />
@@ -1351,7 +1068,7 @@ function AuthenticatedApp() {
           <Management
             key={institution.id}
             tenant={institution.id}
-            header={(busy, sections, connection, settings) => header(busy, undefined, sections, connection, settings)}
+            header={header}
             onSessionEnded={closeSession}
           />
         ) : (
@@ -1404,7 +1121,7 @@ function AuthenticatedApp() {
                   type="button"
                   disabled={pending}
                   onClick={() => choose(item)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-150 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-150 hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span className="font-medium text-foreground">{item.name}</span>
                   <span className="inline-flex items-center gap-1 text-sm font-medium text-primary">
@@ -1433,7 +1150,7 @@ createRoot(document.getElementById('root')!).render(
     ) : (
       <AssessmentApp
         request={demoRequest}
-        header={(busy, navigation) => <Header home busy={busy} navigation={navigation} />}
+        header={(busy, menu, connection) => <AppHeader home busy={busy} menu={menu} connection={connection} />}
       />
     )}
     <Toaster />

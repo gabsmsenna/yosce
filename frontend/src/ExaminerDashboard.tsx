@@ -1,12 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, BarChart3, ChevronRight, ClipboardList, Eye, Play, Search, Users } from 'lucide-react'
+import { ArrowRight, BarChart3, ChevronRight, CircleAlert, ClipboardList, Eye, Play, RefreshCw, Search, Users } from 'lucide-react'
 import type { DashboardStation, DashboardStudent, Station } from './api'
-import type { ConnectionState } from './components/ConnectionStatus'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
 import { Progress } from './components/ui/progress'
-import { Skeleton } from './components/ui/skeleton'
+import { PageHeader } from './components/PageHeader'
+import { ListSkeleton, StatePanel } from './components/StatePanel'
 import { ConfirmDialog } from './ConfirmDialog'
 import { cn } from './lib/utils'
 
@@ -17,14 +17,6 @@ export const examinerSections = [
 ] as const
 
 export type ExaminerSection = typeof examinerSections[number]['id']
-export type ExaminerNavigation = {
-  section: ExaminerSection
-  onNavigate?: (section: ExaminerSection) => void
-  connected: boolean
-  offlineDraft?: boolean
-  connectionState?: ConnectionState
-  onRetryConnection?: () => void
-}
 
 const filters = ['Todas', 'Em andamento', 'Aguardando início', 'Concluídas', 'Indisponíveis'] as const
 type Filter = typeof filters[number]
@@ -95,7 +87,7 @@ function StationCard({ entry, busy, onSelect }: {
     : 'Prova encerrada — nenhuma avaliação finalizada para consulta.'
 
   return (
-    <article className={cn('flex min-w-0 flex-col gap-4 rounded-xl border bg-card p-5', current === 'Em andamento' && 'border-brand-accent', reviewing && 'bg-muted/70')}>
+    <article className={cn('flex min-w-0 flex-col gap-4 rounded-2xl border bg-card p-5', current === 'Em andamento' && 'border-brand-accent', reviewing && 'bg-muted/70')}>
       <div className="flex items-start justify-between gap-2.5">
         <h2 className="min-w-0 text-lg leading-snug font-semibold tracking-tight wrap-anywhere">{entry.station.title}</h2>
         <StationStatus entry={entry} />
@@ -200,7 +192,7 @@ function Students({ entries }: { entries: DashboardStation[] }) {
       </div>
 
       {filteredGroups.length === 0 ? (
-        <div className="space-y-3 rounded-xl border bg-card p-5" role="status">
+        <div className="space-y-3 rounded-2xl border bg-card p-5" role="status">
           <p className="text-sm text-muted-foreground">Nenhum estudante ou turma corresponde à busca.</p>
           <Button type="button" variant="outline" size="sm" onClick={() => setStudentQuery('')}>
             Limpar busca
@@ -209,7 +201,7 @@ function Students({ entries }: { entries: DashboardStation[] }) {
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {filteredGroups.map(({ id, group, students }) => (
-            <section key={id} className="rounded-xl border bg-card p-5">
+            <section key={id} className="rounded-2xl border bg-card p-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h2 className="text-lg font-semibold tracking-tight wrap-anywhere">{group.name}</h2>
                 <Badge variant="secondary" className="tabular-nums">
@@ -264,13 +256,13 @@ function Reports({ entries, busy, onReview }: {
           ['Estações concluídas', `${completedStations} de ${entries.length}`],
           ['Média das suas avaliações', finalized.length ? `${average} / 10` : average],
         ].map(([label, value]) => (
-          <div key={label} className="flex flex-col justify-between gap-2 rounded-xl border bg-card p-5">
+          <div key={label} className="flex flex-col justify-between gap-2 rounded-2xl border bg-card p-5">
             <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
             <dd className="text-2xl font-semibold tracking-tight">{value}</dd>
           </div>
         ))}
       </dl>
-      <section className="overflow-hidden rounded-xl border bg-card">
+      <section className="overflow-hidden rounded-2xl border bg-card">
         <h2 className="border-b bg-muted px-5 py-3 text-base font-semibold">Últimas avaliações registradas</h2>
         {latest.length ? (
           <ul className="divide-y">
@@ -329,21 +321,38 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{examinerSections.find(item => item.id === section)?.label}</h1>
-        <p className="text-sm text-muted-foreground">{{
+      <PageHeader
+        title={examinerSections.find(item => item.id === section)?.label}
+        description={{
           stations: 'Selecione uma estação para avaliar estudantes ou consultar registros finalizados.',
           students: 'Estudantes vinculados às estações atribuídas a você, por turma.',
           reports: 'Acompanhe suas notas e revise as avaliações finalizadas.',
-        }[section]}</p>
-      </div>
+        }[section]}
+      />
 
       {!entries ? (
-        busy ? <Skeleton aria-label="Carregando painel" role="status" className="h-40 rounded-xl" />
-          : <div className="space-y-3 rounded-xl border bg-card p-5">
-            <p className="text-sm text-muted-foreground">{connected ? 'O painel não foi carregado.' : 'Conecte-se à internet para carregar o painel.'}</p>
-            <Button variant="outline" disabled={!connected} onClick={onReload}>Tentar novamente</Button>
-          </div>
+        busy ? <ListSkeleton label="Carregando painel" />
+          : (
+            <StatePanel
+              role="alert"
+              icon={CircleAlert}
+              tone="destructive"
+              title="Não foi possível carregar as avaliações"
+              action={<Button variant="outline" disabled={!connected} onClick={onReload}><RefreshCw />Tentar de novo</Button>}
+            >
+              {connected
+                ? 'Verifique sua conexão e tente de novo. Se o problema continuar, fale com o suporte.'
+                : 'Conecte-se à internet para carregar o painel.'}
+            </StatePanel>
+          )
+      ) : !entries.length ? (
+        <StatePanel
+          icon={ClipboardList}
+          title="Você ainda não tem estações para avaliar"
+          action={<Button variant="outline" disabled={busy || !connected} onClick={onReload}><RefreshCw />Atualizar lista</Button>}
+        >
+          Quando a coordenação colocar você em uma estação, ela aparece aqui. Se a prova já começou, fale com a coordenação.
+        </StatePanel>
       ) : section === 'stations' ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
@@ -368,30 +377,26 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
             </div>
           </div>
           {visible.length === 0 && (
-            <div className="space-y-3 rounded-xl border bg-card p-5" role="status">
+            <div className="space-y-3 rounded-2xl border bg-card p-5" role="status">
               <p className="text-sm text-muted-foreground">
-                {!entries.length
-                  ? 'Nenhuma estação foi atribuída a você.'
-                  : search && activeFilter !== 'Todas'
-                    ? `Nenhuma estação em "${activeFilter}" corresponde à busca.`
-                    : search
-                      ? 'Nenhuma estação corresponde à busca.'
-                      : `Nenhuma estação em "${activeFilter}" no momento.`}
+                {search && activeFilter !== 'Todas'
+                  ? `Nenhuma estação em "${activeFilter}" corresponde à busca.`
+                  : search
+                    ? 'Nenhuma estação corresponde à busca.'
+                    : `Nenhuma estação em "${activeFilter}" no momento.`}
               </p>
-              {entries.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {activeFilter !== 'Todas' && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => setFilter('Todas')}>
-                      Ver todas as estações
-                    </Button>
-                  )}
-                  {search && (
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setQuery('')}>
-                      Limpar busca
-                    </Button>
-                  )}
-                </div>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {activeFilter !== 'Todas' && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setFilter('Todas')}>
+                    Ver todas as estações
+                  </Button>
+                )}
+                {search && (
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setQuery('')}>
+                    Limpar busca
+                  </Button>
+                )}
+              </div>
             </div>
           )}
           {available.length > 0 && (
@@ -417,7 +422,7 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
           )}
         </>
       ) : section === 'students' ? (
-        entries.length ? <Students entries={entries} /> : <p className="text-sm text-muted-foreground">Nenhuma prova com estações atribuídas.</p>
+        <Students entries={entries} />
       ) : (
         <Reports entries={entries} busy={busy || !connected} onReview={onReview} />
       )}

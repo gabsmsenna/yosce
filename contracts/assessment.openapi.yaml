@@ -1510,6 +1510,26 @@ paths:
           description: Sessão inválida ou expirada
         '404':
           description: Prova indisponível
+  /institutions/{tenant}/management/students/latest-exams:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    get:
+      summary: Consultar a prova mais recente de cada estudante (sem rascunhos nas notas)
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Uma entrada por estudante que já participou de alguma prova aberta
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LatestStudentExam'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição indisponível
   /institutions/{tenant}/management/students/{student}/history:
     parameters:
     - $ref: '#/components/parameters/Tenant'
@@ -1914,6 +1934,16 @@ components:
         maxFinalScore: { type: number, nullable: true }
         distribution: { type: array, items: { type: object } }
         stations: { type: array, items: { type: object } }
+    LatestStudentExam:
+      type: object
+      required: [studentId, examId, examTitle, examStatus, progress, finalScore]
+      properties:
+        studentId: { type: integer }
+        examId: { type: integer }
+        examTitle: { type: string }
+        examStatus: { type: string, enum: [PREPARATION, OPEN, CLOSED, PUBLISHED] }
+        progress: { type: string, enum: [PENDING, IN_PROGRESS, COMPLETE, ABSENT] }
+        finalScore: { type: number, nullable: true, description: Informada somente quando progress é COMPLETE }
     StudentHistoryView:
       type: object
       required: [studentId, name, registration, code, exams]

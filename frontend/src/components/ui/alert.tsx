@@ -8,9 +8,9 @@ const alertVariants = cva(
     variants: {
       variant: {
         default: 'border-border bg-card text-foreground [&>svg]:text-muted-foreground',
-        destructive: 'border-red-200 bg-red-50 text-red-900 [&>svg]:text-red-600',
-        warning: 'border-amber-200 bg-amber-50 text-amber-950 [&>svg]:text-amber-600',
-        success: 'border-emerald-200 bg-emerald-50 text-emerald-950 [&>svg]:text-emerald-600',
+        destructive: 'border-destructive/30 bg-destructive-soft text-foreground [&>svg]:text-destructive',
+        warning: 'border-warning/30 bg-warning-soft text-foreground [&>svg]:text-warning',
+        success: 'border-success/30 bg-success-soft text-foreground [&>svg]:text-success',
       },
     },
     defaultVariants: {

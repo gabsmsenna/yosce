@@ -9,23 +9,13 @@ describe('examStatus', () => {
     expect(EXAM_STATUS_META.CLOSED.label).toBe('Encerrada')
     expect(EXAM_STATUS_META.PUBLISHED.label).toBe('Publicada')
 
-    expect(EXAM_STATUS_META.PREPARATION.badgeClass).toContain('bg-[#EBEFEF]')
-    expect(EXAM_STATUS_META.PREPARATION.badgeClass).toContain('text-[#263E50]')
-
-    expect(EXAM_STATUS_META.OPEN.badgeClass).toContain('bg-[#ECFDF5]')
-    expect(EXAM_STATUS_META.OPEN.badgeClass).toContain('border-[#A7F3D0]')
-    expect(EXAM_STATUS_META.OPEN.badgeClass).toContain('text-[#047857]')
-
-    expect(EXAM_STATUS_META.CLOSED.badgeClass).toContain('bg-[#FFFBEB]')
-    expect(EXAM_STATUS_META.CLOSED.badgeClass).toContain('border-[#FDE68A]')
-    expect(EXAM_STATUS_META.CLOSED.badgeClass).toContain('text-[#92400E]')
-
-    expect(EXAM_STATUS_META.PUBLISHED.badgeClass).toContain('bg-[#E7EEF1]')
-    expect(EXAM_STATUS_META.PUBLISHED.badgeClass).toContain('border-[#C4D4DB]')
-    expect(EXAM_STATUS_META.PUBLISHED.badgeClass).toContain('text-[#263E50]')
+    expect(EXAM_STATUS_META.PREPARATION.badgeClass).toBe('bg-secondary text-foreground')
+    expect(EXAM_STATUS_META.OPEN.badgeClass).toBe('bg-success-soft text-success')
+    expect(EXAM_STATUS_META.CLOSED.badgeClass).toBe('bg-warning-soft text-warning')
+    expect(EXAM_STATUS_META.PUBLISHED.badgeClass).toBe('bg-accent text-primary')
   })
 
-  it('renderiza badge com ponto decorativo e rotulo textual acessivel', () => {
+  it('renderiza badge com rotulo textual acessivel', () => {
     render(
       <div>
         <ExamStatusBadge status="PREPARATION" />
@@ -36,11 +26,10 @@ describe('examStatus', () => {
     )
 
     const openBadge = screen.getByText('Aberta')
-    expect(openBadge).toHaveClass('bg-[#ECFDF5]', 'border-[#A7F3D0]', 'text-[#047857]')
-    expect(openBadge.querySelector('[aria-hidden="true"]')).toBeInTheDocument()
+    expect(openBadge).toHaveClass('bg-success-soft', 'text-success')
 
-    expect(screen.getByText('Em preparação')).toHaveClass('bg-[#EBEFEF]', 'text-[#263E50]')
-    expect(screen.getByText('Encerrada')).toHaveClass('bg-[#FFFBEB]', 'border-[#FDE68A]', 'text-[#92400E]')
-    expect(screen.getByText('Publicada')).toHaveClass('bg-[#E7EEF1]', 'border-[#C4D4DB]', 'text-[#263E50]')
+    expect(screen.getByText('Em preparação')).toHaveClass('bg-secondary', 'text-foreground')
+    expect(screen.getByText('Encerrada')).toHaveClass('bg-warning-soft', 'text-warning')
+    expect(screen.getByText('Publicada')).toHaveClass('bg-accent', 'text-primary')
   })
 })

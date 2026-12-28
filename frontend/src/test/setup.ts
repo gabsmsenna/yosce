@@ -22,3 +22,10 @@ if (typeof HTMLDialogElement !== 'undefined') {
 if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = () => {}
 }
+
+// O jsdom não implementa ResizeObserver, usado pelo posicionamento do Tooltip.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}

@@ -56,6 +56,10 @@ async function signIn(page: Page, email: string) {
   await page.getByRole('button', { name: 'Entrar', exact: true }).click()
 }
 
+function menuItem(page: Page, name: string) {
+  return page.getByRole('navigation', { name: 'Preparação da prova' }).getByRole('button', { name, exact: true })
+}
+
 async function openAssessment(page: Page, stationTitle: string, studentName: string) {
   await signIn(page, 'avaliador@example.test')
   const station = page.getByRole('article').filter({ has: page.getByRole('heading', { name: stationTitle }) })
@@ -74,7 +78,7 @@ async function captureCoverage(page: Page) {
 test('consulta detalhes de uma estação antes e depois de abrir a prova', async ({ page, baseURL }) => {
   const { examTitle, stationTitle } = await prepareExam(baseURL!)
   await signIn(page, 'coordenador@example.test')
-  await page.getByRole('tab', { name: 'Provas' }).click()
+  await menuItem(page, 'Provas').click()
   await page.getByRole('button', { name: `${examTitle} — Em preparação — Abrir prova` }).click()
   const stationDetails = page.getByRole('button', { name: `Ver detalhes de ${stationTitle}` })
   await stationDetails.click()
@@ -90,6 +94,7 @@ test('consulta detalhes de uma estação antes e depois de abrir a prova', async
   await page.getByRole('button', { name: 'Voltar para provas' }).click()
   await page.getByRole('button', { name: `${examTitle} — Aberta — Acompanhar avaliações` }).click()
   await expect(page.getByRole('button', { name: 'Adicionar estação' })).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Estações' }).click()
   await expect(stationDetails).toBeVisible({ timeout: 3000 })
   await stationDetails.click()
   await expect(details.getByText('Identificação segura', { exact: true })).toBeVisible()
@@ -102,7 +107,7 @@ test('abre a prova, retoma a avaliação offline e publica a nota confirmada', a
   try {
     const coordinator = await coordination.newPage()
     await signIn(coordinator, 'coordenador@example.test')
-    await coordinator.getByRole('tab', { name: 'Provas' }).click()
+    await menuItem(coordinator, 'Provas').click()
     await coordinator.getByRole('button', { name: new RegExp(`^${examTitle} — Em preparação — Abrir prova$`) }).click()
     await coordinator.getByRole('button', { name: 'Abrir prova' }).click()
     await expect(coordinator.getByRole('button', { name: 'Encerrar prova' })).toBeVisible()
@@ -171,13 +176,14 @@ test('abre a prova, retoma a avaliação offline e publica a nota confirmada', a
     await expect(page.getByText('Orientação de retorno pendente.')).toBeVisible()
 
     await coordinator.getByRole('button', { name: 'Atualizar', exact: true }).click()
-    await expect(coordinator.getByText('Finalizadas: 1', { exact: true }).first()).toBeVisible()
+    await expect(coordinator.getByRole('button', { name: 'Finalizadas 1' })).toBeVisible()
     await coordinator.getByRole('button', { name: 'Encerrar prova' }).click()
-    await coordinator.getByRole('button', { name: 'Confirmar encerramento' }).click()
+    await coordinator.getByRole('dialog', { name: 'Encerrar a prova?' }).getByRole('button', { name: 'Encerrar prova' }).click()
+    await expect(coordinator.getByText('A avaliação foi finalizada. O relatório da turma está pronto para consulta.')).toBeVisible()
     await coordinator.getByRole('button', { name: 'Publicar resultados' }).click()
     await expect(coordinator.getByText(/Versão publicada v1/)).toBeVisible()
     const publishedStudent = coordinator.getByRole('row').filter({ hasText: studentName })
-    await expect(publishedStudent.getByRole('cell').nth(2)).toHaveText('5,00')
+    await expect(publishedStudent.getByRole('cell').nth(2)).toHaveText('5,00', { useInnerText: true })
     await captureCoverage(page)
     await captureCoverage(coordinator)
   } finally {
@@ -304,7 +310,7 @@ test('cria prova pelo dialogo Nova prova e filtra na lista de provas', async ({ 
   const newTitle = 'Prova Dialogo E2E ' + randomUUID().slice(0, 6)
 
   await signIn(page, 'coordenador@example.test')
-  await page.getByRole('tab', { name: 'Provas' }).click()
+  await menuItem(page, 'Provas').click()
   await expect(page.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
   await expect(page.getByLabel('Título da prova')).toHaveCount(0)
 
@@ -320,7 +326,7 @@ test('cria prova pelo dialogo Nova prova e filtra na lista de provas', async ({ 
   await dialog.getByRole('button', { name: 'Criar e configurar estações' }).click()
 
   await expect(page.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
-  await expect(page.getByText(newTitle)).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: newTitle })).toBeVisible()
   await page.getByRole('button', { name: 'Voltar para provas' }).click()
 
   await page.getByLabel('Buscar prova ou turma').fill(newTitle)
@@ -336,7 +342,7 @@ test('exibe a primeira prova acima da dobra em 1440x900 e 390x844 e abre Nova pr
 
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page, 'coordenador@example.test')
-  await page.getByRole('tab', { name: 'Provas' }).click()
+  await menuItem(page, 'Provas').click()
   await expect(page.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
 
   const firstRow = page.locator('main ul li button').first()
@@ -378,7 +384,7 @@ test('permite navegar na lista de provas e no dialogo Nova prova apenas por tecl
 
   await page.setViewportSize({ width: 1440, height: 900 })
   await signIn(page, 'coordenador@example.test')
-  await page.getByRole('tab', { name: 'Provas' }).click()
+  await menuItem(page, 'Provas').click()
   await expect(page.getByRole('heading', { level: 1, name: 'Provas' })).toBeVisible()
 
   const newExamButton = page.getByRole('button', { name: 'Nova prova' }).first()
@@ -424,6 +430,6 @@ test('permite navegar na lista de provas e no dialogo Nova prova apenas por tecl
   expect(focusedRow).toBe(true)
   await page.keyboard.press('Enter')
   await expect(page.getByRole('button', { name: 'Voltar para provas' })).toBeVisible()
-  await expect(page.getByText(examTitle)).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: examTitle })).toBeVisible()
   await captureCoverage(page)
 })

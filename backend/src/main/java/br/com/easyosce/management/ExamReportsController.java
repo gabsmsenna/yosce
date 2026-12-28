@@ -2,6 +2,7 @@ package br.com.easyosce.management;
 
 import br.com.easyosce.auth.InstitutionAccess;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -43,6 +44,12 @@ class ExamReportsController {
     ExamReportsService.CollectiveReport collectiveReport(@AuthenticationPrincipal Jwt jwt,
                                                          @PathVariable long tenant, @PathVariable long examId) {
         return access.coordinate(jwt, tenant, () -> reports.collectiveReport(tenant, examId));
+    }
+
+    @GetMapping("/students/latest-exams")
+    List<ExamReportsService.LatestStudentExam> latestStudentExams(@AuthenticationPrincipal Jwt jwt,
+                                                                  @PathVariable long tenant) {
+        return access.coordinate(jwt, tenant, () -> reports.latestStudentExams(tenant));
     }
 
     @GetMapping("/students/{studentId}/history")

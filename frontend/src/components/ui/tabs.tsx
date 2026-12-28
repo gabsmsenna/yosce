@@ -6,14 +6,12 @@ const Tabs = TabsPrimitive.Root
 
 const TabsList = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.List>,
-  React.ComponentPropsWithoutRef<typeof TabsPrimitive.List> & { variant?: 'header' }
->(({ className, variant, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
+>(({ className, ...props }, ref) => (
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      variant === 'header'
-        ? 'header-navigation'
-        : 'inline-flex h-11 items-center gap-1 rounded-lg border border-border bg-zinc-100/80 p-1 text-muted-foreground',
+      'flex gap-8 overflow-x-auto px-1 border-b border-border',
       className,
     )}
     {...props}
@@ -23,14 +21,12 @@ TabsList.displayName = TabsPrimitive.List.displayName
 
 const TabsTrigger = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger> & { variant?: 'header' }
->(({ className, variant, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>
+>(({ className, ...props }, ref) => (
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      variant === 'header'
-        ? 'header-navigation-item'
-        : 'inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md px-3.5 text-sm font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:ring-1 data-[state=active]:ring-border',
+      '-mx-1 -mb-px inline-flex h-12 px-1 shrink-0 cursor-pointer items-center border-b-2 border-transparent text-[15px] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:rounded-md focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:border-primary data-[state=active]:font-semibold data-[state=active]:text-foreground',
       className,
     )}
     {...props}
@@ -44,7 +40,7 @@ const TabsContent = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.Content
     ref={ref}
-    className={cn('mt-6 focus-visible:outline-none', className)}
+    className={cn('mt-7 focus-visible:outline-none', className)}
     {...props}
   />
 ))
