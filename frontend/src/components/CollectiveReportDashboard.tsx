@@ -91,16 +91,16 @@ export type ReconciliationSummary = {
   cancelled: number
 }
 
-const BUCKET_COLORS = ['#a83b2d', '#ad583e', '#965313', '#23374d', '#376357'] as const
+const BUCKET_COLORS = ['#b3261e', '#c96f53', '#955113', '#24384e', '#366354'] as const
 
 const distributionChartConfig = {
   count: { label: 'Estudantes', color: 'var(--chart-1)' },
 } satisfies ChartConfig
 
 const studentStatusChartConfig = {
-  complete: { label: 'Completas', color: '#376357' },
-  incomplete: { label: 'Incompletas', color: '#965313' },
-  absent: { label: 'Ausentes', color: '#64748b' },
+  complete: { label: 'Completas', color: '#366354' },
+  incomplete: { label: 'Incompletas', color: '#955113' },
+  absent: { label: 'Ausentes', color: '#6b7b86' },
 } satisfies ChartConfig
 
 const stationChartConfig = {
@@ -128,9 +128,9 @@ function bucketIndexForScore(score: number): number {
 
 function criterionColor(percent: number | null): string {
   if (percent === null) return '#94a3b8'
-  if (percent < 50) return '#a83b2d'
-  if (percent < 75) return '#965313'
-  return '#376357'
+  if (percent < 50) return '#b3261e'
+  if (percent < 75) return '#955113'
+  return '#366354'
 }
 
 export function CollectiveReportDashboard({
@@ -178,7 +178,7 @@ export function CollectiveReportDashboard({
           report.completeStudents > 0
             ? Number(((bucket.count * 100) / report.completeStudents).toFixed(1))
             : 0,
-        fill: BUCKET_COLORS[index] ?? '#23374d',
+        fill: BUCKET_COLORS[index] ?? '#24384e',
       })),
     [report.distribution, report.completeStudents],
   )
@@ -186,9 +186,9 @@ export function CollectiveReportDashboard({
   const studentStatusData = useMemo(
     () =>
       [
-        { key: 'complete', name: 'Completas', value: report.completeStudents, fill: '#376357' },
-        { key: 'incomplete', name: 'Incompletas', value: report.incompleteStudents, fill: '#965313' },
-        { key: 'absent', name: 'Ausentes', value: report.absentStudents, fill: '#64748b' },
+        { key: 'complete', name: 'Completas', value: report.completeStudents, fill: '#366354' },
+        { key: 'incomplete', name: 'Incompletas', value: report.incompleteStudents, fill: '#955113' },
+        { key: 'absent', name: 'Ausentes', value: report.absentStudents, fill: '#6b7b86' },
       ].filter(item => item.value > 0),
     [report.completeStudents, report.incompleteStudents, report.absentStudents],
   )
@@ -245,11 +245,11 @@ export function CollectiveReportDashboard({
   const reconciliationSegments = useMemo(() => {
     if (!counts || counts.expected === 0) return []
     return [
-      { key: 'finalized', label: 'Finalizadas', value: counts.finalized, color: '#376357' },
-      { key: 'drafts', label: 'Rascunhos', value: counts.drafts, color: '#965313' },
-      { key: 'pending', label: 'Pendentes', value: counts.pending, color: '#cbd5e1' },
-      { key: 'absent', label: 'Ausentes', value: counts.absent, color: '#64748b' },
-      { key: 'cancelled', label: 'Canceladas', value: counts.cancelled, color: '#a83b2d' },
+      { key: 'finalized', label: 'Finalizadas', value: counts.finalized, color: '#366354' },
+      { key: 'drafts', label: 'Rascunhos', value: counts.drafts, color: '#955113' },
+      { key: 'pending', label: 'Pendentes', value: counts.pending, color: '#c3ceda' },
+      { key: 'absent', label: 'Ausentes', value: counts.absent, color: '#6b7b86' },
+      { key: 'cancelled', label: 'Canceladas', value: counts.cancelled, color: '#b3261e' },
     ].filter(seg => seg.value > 0)
   }, [counts])
 
@@ -271,12 +271,12 @@ export function CollectiveReportDashboard({
       <CardContent className="space-y-6">
         {/* KPIs principais */}
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs">
+          <div className="rounded-xl border border-border bg-card p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Conclusão</span>
               <CheckCircle2 className="size-3.5 text-station-action" aria-hidden />
             </div>
-            <div className="mt-1.5 font-mono text-xl font-semibold text-foreground">
+            <div className="mt-1.5 text-xl font-semibold text-foreground">
               {formatScore(report.completionRatePercent)}%
             </div>
             <Progress value={Math.min(100, Math.max(0, report.completionRatePercent))} className="mt-2 h-1.5" />
@@ -285,12 +285,12 @@ export function CollectiveReportDashboard({
             </div>
           </div>
 
-          <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs">
+          <div className="rounded-xl border border-border bg-card p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Média final</span>
               <TrendingUp className="size-3.5 text-primary" aria-hidden />
             </div>
-            <div className="mt-1.5 font-mono text-xl font-semibold text-foreground">
+            <div className="mt-1.5 text-xl font-semibold text-foreground">
               {formatScore(report.averageFinalScore)}
             </div>
             <div className="mt-1 text-xs text-muted-foreground">
@@ -300,23 +300,23 @@ export function CollectiveReportDashboard({
             </div>
           </div>
 
-          <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs">
+          <div className="rounded-xl border border-border bg-card p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Menor nota</span>
               <Target className="size-3.5 text-brand-accent" aria-hidden />
             </div>
-            <div className="mt-1.5 font-mono text-xl font-semibold text-foreground">
+            <div className="mt-1.5 text-xl font-semibold text-foreground">
               {formatScore(report.minFinalScore)}
             </div>
             <div className="mt-1 text-xs text-muted-foreground">Entre provas completas</div>
           </div>
 
-          <div className="rounded-xl border border-border bg-card p-3.5 shadow-xs">
+          <div className="rounded-xl border border-border bg-card p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Maior nota</span>
               <Users className="size-3.5 text-station-action" aria-hidden />
             </div>
-            <div className="mt-1.5 font-mono text-xl font-semibold text-foreground">
+            <div className="mt-1.5 text-xl font-semibold text-foreground">
               {formatScore(report.maxFinalScore)}
             </div>
             <div className="mt-1 text-xs text-muted-foreground">
@@ -327,7 +327,7 @@ export function CollectiveReportDashboard({
 
         {/* Distribuição de notas + Situação dos estudantes */}
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="space-y-3 rounded-xl border border-border bg-zinc-50/40 p-4 lg:col-span-7">
+          <div className="space-y-3 rounded-xl border border-border bg-background/60 p-4 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-foreground">
@@ -422,7 +422,7 @@ export function CollectiveReportDashboard({
                       setSelectedBucketIndex(current => (current === bucket.index ? null : bucket.index))
                     }
                     className={cn(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-xs transition-colors',
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors',
                       active
                         ? 'border-primary bg-primary text-primary-foreground'
                         : 'border-border bg-card text-foreground hover:bg-accent',
@@ -460,7 +460,7 @@ export function CollectiveReportDashboard({
                           {student.name}{' '}
                           <span className="text-muted-foreground">({student.registration})</span>
                         </span>
-                        <span className="font-mono font-semibold text-foreground">
+                        <span className="font-semibold text-foreground">
                           {formatScore(student.finalScore)}
                         </span>
                       </li>
@@ -475,7 +475,7 @@ export function CollectiveReportDashboard({
             )}
           </div>
 
-          <div className="flex flex-col justify-between space-y-4 rounded-xl border border-border bg-zinc-50/40 p-4 lg:col-span-5">
+          <div className="flex flex-col justify-between space-y-4 rounded-xl border border-border bg-background/60 p-4 lg:col-span-5">
             <div className="space-y-3">
               <div>
                 <h3 className="text-sm font-semibold text-foreground">Situação dos estudantes</h3>
@@ -507,9 +507,9 @@ export function CollectiveReportDashboard({
 
                   <ul className="space-y-2 text-xs">
                     {[
-                      { label: 'Completas', value: report.completeStudents, color: '#376357' },
-                      { label: 'Incompletas', value: report.incompleteStudents, color: '#965313' },
-                      { label: 'Ausentes', value: report.absentStudents, color: '#64748b' },
+                      { label: 'Completas', value: report.completeStudents, color: '#366354' },
+                      { label: 'Incompletas', value: report.incompleteStudents, color: '#955113' },
+                      { label: 'Ausentes', value: report.absentStudents, color: '#6b7b86' },
                     ].map(row => {
                       const pct =
                         report.eligibleStudents > 0
@@ -525,7 +525,7 @@ export function CollectiveReportDashboard({
                             />
                             {row.label}
                           </span>
-                          <span className="font-mono font-medium text-foreground">
+                          <span className="font-medium text-foreground">
                             {row.value} <span className="text-muted-foreground">({pct}%)</span>
                           </span>
                         </li>
@@ -544,12 +544,12 @@ export function CollectiveReportDashboard({
               <div className="space-y-2 border-t border-border pt-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-foreground">Reconciliação de avaliações</span>
-                  <span className="font-mono text-muted-foreground">
+                  <span className="text-muted-foreground">
                     {counts.finalized} / {counts.expected}
                   </span>
                 </div>
                 <div
-                  className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+                  className="flex h-2.5 w-full overflow-hidden rounded-full bg-secondary"
                   role="img"
                   aria-label={`Reconciliação: ${counts.finalized} finalizadas de ${counts.expected} esperadas`}
                 >
@@ -572,7 +572,7 @@ export function CollectiveReportDashboard({
                         style={{ backgroundColor: seg.color }}
                         aria-hidden
                       />
-                      {seg.label}: <strong className="font-mono text-foreground">{seg.value}</strong>
+                      {seg.label}: <strong className="text-foreground">{seg.value}</strong>
                     </span>
                   ))}
                 </div>
@@ -599,7 +599,7 @@ export function CollectiveReportDashboard({
 
           {report.stations.length > 0 ? (
             <>
-              <div className="rounded-xl border border-border bg-zinc-50/40 p-4">
+              <div className="rounded-xl border border-border bg-background/60 p-4">
                 <ChartContainer config={stationChartConfig} className="h-[230px] aspect-auto">
                   <BarChart data={stationData} margin={{ top: 12, right: 16, left: -12, bottom: 4 }}>
                     <CartesianGrid vertical={false} strokeDasharray="3 3" />
@@ -637,12 +637,12 @@ export function CollectiveReportDashboard({
                     {report.averageFinalScore !== null && (
                       <ReferenceLine
                         y={report.averageFinalScore}
-                        stroke="#ad583e"
+                        stroke="#c96f53"
                         strokeDasharray="4 4"
                         label={{
                           value: `Média ${formatScore(report.averageFinalScore)}`,
                           position: 'insideTopRight',
-                          fill: '#ad583e',
+                          fill: '#c96f53',
                           fontSize: 11,
                         }}
                       />
@@ -664,7 +664,7 @@ export function CollectiveReportDashboard({
                         return (
                           <Cell
                             key={entry.stationId}
-                            fill={!entry.hasScore ? '#cbd5e1' : isSelected ? '#23374d' : '#5b7688'}
+                            fill={!entry.hasScore ? '#c3ceda' : isSelected ? '#24384e' : '#5b7688'}
                           />
                         )
                       })}
@@ -690,20 +690,20 @@ export function CollectiveReportDashboard({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="text-sm font-medium text-foreground">{st.title}</span>
-                          <Badge variant="outline" className="shrink-0 font-mono text-[11px]">
+                          <Badge variant="outline" className="shrink-0 text-[11px]">
                             peso {st.weight}
                           </Badge>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                           <span>
                             Finalizadas:{' '}
-                            <strong className="font-mono text-foreground">
+                            <strong className="text-foreground">
                               {st.finalizedCount}/{st.expectedCount}
                             </strong>
                           </span>
                           <span>
                             Média:{' '}
-                            <strong className="font-mono text-foreground">
+                            <strong className="text-foreground">
                               {formatScore(st.averageScore)}
                             </strong>
                           </span>
@@ -798,7 +798,7 @@ export function CollectiveReportDashboard({
                         </BarChart>
                       </ChartContainer>
 
-                      <ul className="divide-y divide-border rounded-lg border border-border bg-zinc-50/50 text-xs">
+                      <ul className="divide-y divide-border rounded-lg border border-border bg-muted text-xs">
                         {criteriaData.map(c => (
                           <li
                             key={c.position}
@@ -814,7 +814,7 @@ export function CollectiveReportDashboard({
                                 {c.position}. {c.label}
                               </span>
                             </span>
-                            <span className="font-mono text-muted-foreground">
+                            <span className="text-muted-foreground">
                               {c.denominator > 0
                                 ? `${formatScore(c.averagePoints)} / ${formatScore(c.maxPoints)} pt (${formatScore(c.averagePercent)}% · n=${c.denominator})`
                                 : 'Sem finalizações (n=0)'}

@@ -73,7 +73,7 @@ it('calcula a média apenas com avaliações próprias e finalizadas, incluindo 
   const rowButton = screen.getByRole('button', { name: /Ana Souza/ })
   expect(rowButton).toHaveClass('grid')
   const scoreBadge = within(rowButton).getByText('0 / 10')
-  expect(scoreBadge).toHaveClass('bg-secondary')
+  expect(scoreBadge).toHaveClass('bg-accent')
   expect(scoreBadge).not.toHaveClass('bg-emerald-50')
   await user.click(rowButton)
   expect(onReview).toHaveBeenCalledWith(result.station, ana.student)
@@ -127,4 +127,19 @@ it('permite buscar estudantes e exibe progresso de avaliações em Turmas e alun
   await user.type(search, 'Belo')
   expect(screen.getByText('Belo Dias')).toBeVisible()
   expect(screen.queryByText('Ana Souza')).not.toBeInTheDocument()
+})
+
+it('explica quando ainda não há estações e permite atualizar a lista', async () => {
+  const { user, onReload } = renderDashboard('stations', [])
+  expect(screen.getByRole('heading', { name: 'Você ainda não tem estações para avaliar' })).toBeVisible()
+  expect(screen.queryByLabelText('Buscar estação, turma ou prova')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Atualizar lista' }))
+  expect(onReload).toHaveBeenCalledOnce()
+})
+
+it('oferece nova tentativa quando as avaliações não carregam', async () => {
+  const { user, onReload } = renderDashboard('stations', undefined)
+  expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível carregar as avaliações')
+  await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+  expect(onReload).toHaveBeenCalledOnce()
 })

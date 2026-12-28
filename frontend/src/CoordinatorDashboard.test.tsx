@@ -162,44 +162,75 @@ it('permite navegar entre estações, ordenar critérios por menor acerto e filt
   expect(screen.queryByText(/Bruno Lima/)).not.toBeInTheDocument()
 })
 
-it('carrega o endpoint agregado do dashboard, filtra provas e navega para a gestão da prova', async () => {
-  const user = userEvent.setup()
-  const onOpenExam = vi.fn()
-  request
-    .mockResolvedValueOnce(sampleDashboard)
-    .mockResolvedValueOnce(sampleReport)
-    .mockResolvedValueOnce({
-      counts: { expected: 6, finalized: 4, drafts: 1, pending: 1, absent: 0, cancelled: 0 },
-      students: [],
-    })
+const openResults = {
+  counts: { expected: 2, finalized: 0, drafts: 1, pending: 1, absent: 0, cancelled: 0 },
+  students: [
+    { studentId: 1, name: 'Bruno Lima', stations: [{ stationId: 9, stationTitle: 'Pediatria', status: 'DRAFT' }] },
+    { studentId: 2, name: 'Carla Mendes', stations: [{ stationId: 9, stationTitle: 'Pediatria', status: 'PENDING' }] },
+  ],
+}
+const emptyReport = { ...sampleReport, examId: 11, completeStudents: 0, averageFinalScore: null, stations: [] }
 
+function renderDashboard() {
+  request.mockImplementation(async path => {
+    if (path.endsWith('/dashboard')) return sampleDashboard
+    if (path.endsWith('/exams/11/results')) return openResults
+    if (path.endsWith('/exams/11/collective-report')) return emptyReport
+    if (path.endsWith('/exams/10/results')) return { counts: { expected: 6, finalized: 6, drafts: 0, pending: 0, absent: 0, cancelled: 0 }, students: [] }
+    if (path.endsWith('/exams/10/collective-report')) return sampleReport
+    throw new Error('Requisição inesperada: ' + path)
+  })
+  const onOpenExam = vi.fn()
+  const onNewExam = vi.fn()
   render(
     <CoordinatorDashboard
       tenant={1}
-      studentCount={42}
-      cohortCount={3}
-      publishedChecklistCount={5}
-      examCohorts={[
-        { id: 10, cohortIds: [1] },
-        { id: 11, cohortIds: [2] },
-      ]}
-      cohorts={[
-        { id: 1, name: 'Turma A', academicTerm: '2026.2' },
-        { id: 2, name: 'Turma B', academicTerm: '2026.2' },
-      ]}
+      examCohorts={[{ id: 10, cohortIds: [1] }, { id: 11, cohortIds: [2] }]}
+      cohorts={[{ id: 1, name: 'Turma A' }, { id: 2, name: 'Turma B' }]}
       onOpenExam={onOpenExam}
+      onNewExam={onNewExam}
       onSessionEnded={vi.fn()}
     />,
   )
+  return { onOpenExam, onNewExam, user: userEvent.setup() }
+}
 
-  expect(await screen.findByText('Comparativo entre provas')).toBeVisible()
-  expect(await screen.findByText('Detalhamento da prova — OSCE Clínica Médica')).toBeVisible()
-  expect(request).toHaveBeenCalledWith('/institutions/1/management/dashboard')
+it('prioriza a prova aberta e leva cada pendência à avaliação correspondente', async () => {
+  const { onOpenExam, onNewExam, user } = renderDashboard()
+  expect(await screen.findByRole('heading', { level: 2, name: 'OSCE Pediatria' })).toBeVisible()
+  expect(screen.getByText(/1 prova aberta\. /)).toBeVisible()
+  expect(screen.getByText('Turma B · 1 estação')).toBeVisible()
+  const missing = within(await screen.findByRole('region', { name: 'Falta para encerrar' }))
+  expect(missing.getByText('Resolva estas 2 avaliações antes de fechar a prova.')).toBeVisible()
+  expect(missing.getByText('Rascunho não finalizado')).toBeVisible()
+  await user.click(missing.getByRole('button', { name: 'Ver rascunho de Bruno Lima' }))
+  expect(onOpenExam).toHaveBeenLastCalledWith(11, { filter: 'DRAFT' })
+  await user.click(missing.getByRole('button', { name: 'Ver situação de Carla Mendes' }))
+  expect(onOpenExam).toHaveBeenLastCalledWith(11, { filter: 'PENDING' })
+  await user.click(screen.getByRole('button', { name: 'Acompanhar prova' }))
+  expect(onOpenExam).toHaveBeenLastCalledWith(11)
+  await user.click(screen.getByRole('button', { name: 'Nova prova' }))
+  expect(onNewExam).toHaveBeenCalled()
+})
 
-  await user.click(screen.getByRole('button', { name: 'Abrir gestão da prova' }))
-  expect(onOpenExam).toHaveBeenCalledWith(10)
+it('troca a prova em destaque e ordena os critérios do menor para o maior aproveitamento', async () => {
+  const { user } = renderDashboard()
+  await user.click(await screen.findByRole('button', { name: /OSCE Clínica Médica/ }))
+  expect(await screen.findByRole('heading', { level: 2, name: 'OSCE Clínica Médica' })).toBeVisible()
+  const station = await screen.findByRole('combobox', { name: 'Estação' })
+  expect(station).toHaveTextContent('Exame físico')
+  station.focus()
+  await user.keyboard('{Enter}')
+  await user.click(await screen.findByRole('option', { name: 'Anamnese dirigida' }))
+  const criteria = within(screen.getByRole('list', { name: 'Aproveitamento por critério' })).getAllByRole('listitem')
+  expect(criteria.map(item => item.textContent)).toEqual(['Investigou alergias50%', 'Higienizou as mãos100%'])
+  expect(screen.getByText('Média final')).toBeVisible()
+  expect(screen.getByText('Ainda é cedo para comparar')).toBeVisible()
+})
 
-  await user.selectOptions(screen.getByLabelText('Status da prova'), 'OPEN')
-  expect(screen.queryByRole('button', { name: /OSCE Clínica Médica/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /OSCE Pediatria/ })).toBeVisible()
+it('oferece nova tentativa quando o dashboard não carrega', async () => {
+  request.mockRejectedValueOnce(new Error('Falha')).mockResolvedValueOnce({ ...sampleDashboard, openExams: 0, exams: [] })
+  render(<CoordinatorDashboard tenant={1} examCohorts={[]} cohorts={[]} onOpenExam={vi.fn()} onNewExam={vi.fn()} onSessionEnded={vi.fn()} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+  expect(await screen.findByText('Crie a primeira prova')).toBeVisible()
 })

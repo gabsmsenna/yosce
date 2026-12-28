@@ -867,7 +867,7 @@ export function ChecklistEditor({
                                   size="icon"
                                   aria-label={`Remover critério ${index + 1}`}
                                   title="Remover critério"
-                                  className="h-9 w-9 text-muted-foreground hover:bg-red-50 hover:text-destructive"
+                                  className="h-9 w-9 text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
                                   onClick={() => updateCriteria(criteria.filter((_, i) => i !== index))}
                                 >
                                   <Trash2 className="size-4" />
@@ -962,7 +962,7 @@ export function ChecklistEditor({
                                       size="icon"
                                       aria-label={`Remover opção ${number + 1} do critério ${index + 1}`}
                                       title="Remover opção"
-                                      className="h-11 w-11 text-muted-foreground hover:bg-red-50 hover:text-destructive"
+                                      className="h-11 w-11 text-muted-foreground hover:bg-destructive-soft hover:text-destructive"
                                       onClick={() =>
                                         setCriterion(index, {
                                           ...criterion,
@@ -1036,7 +1036,7 @@ export function ChecklistEditor({
         {!isPublished && (
           <div
             data-checklist-sticky-bar=""
-            className="sticky bottom-[var(--dashboard-navigation-clearance)] z-10 mt-6 rounded-xl border border-accent-border bg-card/95 px-4 py-3 shadow-md backdrop-blur-xs sm:bottom-4 sm:px-5"
+            className="sticky bottom-3 z-10 mt-6 rounded-xl border border-accent-border bg-card/95 px-4 py-3 shadow-md backdrop-blur-xs sm:bottom-4 sm:px-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -1050,7 +1050,7 @@ export function ChecklistEditor({
                 {dirty && (
                   <>
                     <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">·</span>
-                    <span className="hidden text-xs text-amber-800 sm:inline">Alterações não salvas</span>
+                    <span className="hidden text-xs text-warning sm:inline">Alterações não salvas</span>
                   </>
                 )}
               </div>

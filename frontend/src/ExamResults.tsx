@@ -1,31 +1,21 @@
-import { useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
-import {
-  AlertCircle,
-  AlertTriangle,
-  CheckCircle2,
-  Download,
-  FileDown,
-  History,
-  Lock,
-  Pencil,
-  RefreshCw,
-  Send,
-  UserX,
-} from 'lucide-react'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { AlertCircle, AlertTriangle, CheckCircle2, CircleAlert, Download, FileDown, Lock, RefreshCw, Send } from 'lucide-react'
 import { HttpError, signedBlob, signedRequest, signedText } from './session'
-import {
-  CollectiveReportDashboard,
-  type CollectiveReport,
-} from '@/components/CollectiveReportDashboard'
+import { CollectiveReportDashboard, type CollectiveReport } from '@/components/CollectiveReportDashboard'
+import { PageHeader } from '@/components/PageHeader'
+import { ListSkeleton, StatePanel } from '@/components/StatePanel'
+import { UpdatedAgo } from '@/components/UpdatedAgo'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { pluralize } from '@/lib/format'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ExamStatusBadge } from '@/exams/examStatus'
+import { formatScore, pluralize } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 type ExamStatus = 'PREPARATION' | 'OPEN' | 'CLOSED' | 'PUBLISHED'
 type Exam = { id: number; title: string; status: ExamStatus }
@@ -115,23 +105,8 @@ type AuditEvent = {
   occurredAt: string
 }
 
-const formatScore = (value: number | null) =>
-  value === null ? '—' : value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-
 const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
-
-const studentStatusLabel: Record<StudentResult['status'], string> = {
-  COMPLETE: 'Completa',
-  INCOMPLETE: 'Incompleta',
-  ABSENT: 'Ausente',
-}
-
-const studentStatusVariant: Record<StudentResult['status'], 'success' | 'warning' | 'secondary'> = {
-  COMPLETE: 'success',
-  INCOMPLETE: 'warning',
-  ABSENT: 'secondary',
-}
 
 const cellStatusLabel: Record<StationCell['status'], string> = {
   FINALIZED: 'Finalizada',
@@ -152,14 +127,44 @@ const auditLabel: Record<string, string> = {
   INDIVIDUAL_REPORT_PDF_EXPORTED: 'PDF individual emitido',
 }
 
+const cellStatusVariant: Record<StationCell['status'], 'success' | 'warning' | 'secondary'> = {
+  FINALIZED: 'success',
+  DRAFT: 'warning',
+  PENDING: 'secondary',
+  ABSENT: 'secondary',
+  CANCELLED: 'secondary',
+}
+
+export type AssessmentFilter = 'ALL' | StationCell['status']
+export type ExamDetailTab = 'assessments' | 'stations' | 'report'
+
+const weightFormat = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 })
+const isOpen = (cell: StationCell) => cell.status === 'DRAFT' || cell.status === 'PENDING'
+const attentionOrder: Record<StationCell['status'], number> = { DRAFT: 0, PENDING: 1, FINALIZED: 2, ABSENT: 3, CANCELLED: 3 }
+
+function byAttention(a: StudentResult, b: StudentResult) {
+  const rank = (student: StudentResult) => Math.min(...student.stations.map(cell => attentionOrder[cell.status]), 4)
+  return rank(a) - rank(b)
+}
+
 export default function ExamResults({
   tenant,
   exam,
+  description,
+  stations,
+  initialFilter = 'ALL',
+  initialTab = 'assessments',
+  onBack,
   onExamUpdated,
   onSessionEnded,
 }: {
   tenant: number
   exam: Exam
+  description?: ReactNode
+  stations?: ReactNode
+  initialFilter?: AssessmentFilter
+  initialTab?: ExamDetailTab
+  onBack: () => void
   onExamUpdated: (exam: Exam) => void
   onSessionEnded: (message: string) => void
 }) {
@@ -171,6 +176,10 @@ export default function ExamResults({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirmClose, setConfirmClose] = useState(false)
+  const [justClosed, setJustClosed] = useState(false)
+  const [updatedAt, setUpdatedAt] = useState(0)
+  const [filter, setFilter] = useState<AssessmentFilter>(initialFilter)
+  const [tab, setTab] = useState<ExamDetailTab>(initialTab)
 
   const [occurrenceTarget, setOccurrenceTarget] = useState<{
     stationId: number
@@ -182,6 +191,7 @@ export default function ExamResults({
   const [occurrenceReason, setOccurrenceReason] = useState('')
 
   const [detail, setDetail] = useState<AssessmentDetail>()
+  const [rectifying, setRectifying] = useState(false)
   const [rectifyAnswers, setRectifyAnswers] = useState<Record<number, number>>({})
   const [rectifyReason, setRectifyReason] = useState('')
 
@@ -201,6 +211,7 @@ export default function ExamResults({
         signedRequest<AuditEvent[]>(`${base}/audit-log?examId=${exam.id}`),
       ])
       setView(resultsData)
+      setUpdatedAt(Date.now())
       setCollective(collectiveData)
       setAudit(auditData)
       onExamUpdated(resultsData.exam)
@@ -216,6 +227,7 @@ export default function ExamResults({
     setOccurrenceTarget(undefined)
     setDetail(undefined)
     setNotice('')
+    setJustClosed(false)
     void refreshAll()
   }, [tenant, exam.id])
 
@@ -226,7 +238,7 @@ export default function ExamResults({
     try {
       await signedRequest(`${base}/exams/${exam.id}/closing`, 'PUT')
       setConfirmClose(false)
-      setNotice('Prova encerrada. Rascunhos existentes foram preservados para reconciliação.')
+      setJustClosed(true)
       await refreshAll()
     } catch (failure) {
       handleError(failure)
@@ -238,6 +250,7 @@ export default function ExamResults({
     setBusy(true)
     setError('')
     setNotice('')
+    setJustClosed(false)
     try {
       const published = await signedRequest<ExamResultsView>(`${base}/exams/${exam.id}/publications`, 'POST')
       setView(published)
@@ -327,7 +340,7 @@ export default function ExamResults({
     }
   }
 
-  async function openRectification(stationId: number, studentId: number) {
+  async function openAssessment(stationId: number, studentId: number) {
     setBusy(true)
     setError('')
     setNotice('')
@@ -342,6 +355,7 @@ export default function ExamResults({
       })
       setRectifyAnswers(initial)
       setRectifyReason('')
+      setRectifying(false)
     } catch (failure) {
       handleError(failure)
     } finally {
@@ -363,6 +377,7 @@ export default function ExamResults({
       )
       setDetail(updated)
       setRectifyReason('')
+      setRectifying(false)
       setNotice('Avaliação retificada e histórico preservado.')
       await refreshAll()
     } catch (failure) {
@@ -371,79 +386,135 @@ export default function ExamResults({
     }
   }
 
+  const status = view?.exam.status ?? exam.status
+  const settled = status === 'CLOSED' || status === 'PUBLISHED'
+  const dialogOpen = confirmClose || Boolean(occurrenceTarget) || Boolean(detail)
+  const pageHeader = (
+    <PageHeader
+      back={{ label: 'Provas', accessibleName: 'Voltar para provas', onClick: onBack }}
+      title={exam.title}
+      badge={<ExamStatusBadge status={status} />}
+      description={description}
+      actions={view && <>
+        {settled && (
+          <Button variant="outline" disabled={busy} onClick={() => void handleExportCsv()}><Download />Exportar CSV</Button>
+        )}
+        {status === 'OPEN' && (
+          <Button variant="outline-destructive" disabled={busy} onClick={() => { setError(''); setConfirmClose(true) }}><Lock />Encerrar prova</Button>
+        )}
+        {status === 'CLOSED' && (
+          <Button disabled={busy} onClick={() => void handlePublish()}>
+            <Send />{view.needsRepublication ? 'Publicar nova versão' : 'Publicar resultados'}
+          </Button>
+        )}
+      </>}
+    />
+  )
+  const errorAlert = error && (
+    <Alert variant="destructive" role="alert">
+      <AlertCircle />
+      <AlertDescription>{error}</AlertDescription>
+    </Alert>
+  )
+
   if (!view) {
     return (
-      <Card>
-        <CardContent className="py-6 text-sm text-muted-foreground">
-          {error ? error : 'Carregando reconciliação e resultados…'}
-        </CardContent>
-      </Card>
+      <>
+        {pageHeader}
+        {error ? (
+          <StatePanel
+            role="alert"
+            icon={CircleAlert}
+            tone="destructive"
+            title="Não foi possível carregar as avaliações"
+            action={<Button variant="outline" disabled={busy} onClick={() => void refreshAll()}><RefreshCw />Tentar de novo</Button>}
+          >
+            <p>{error}</p>
+            <p>Verifique sua conexão e tente de novo. Se o problema continuar, fale com o suporte.</p>
+          </StatePanel>
+        ) : <ListSkeleton label="Carregando avaliações" />}
+      </>
     )
   }
 
-  const activePublication = view.publications.find(pub => pub.revokedAt === null)
-  const pendingCount = view.counts.drafts + view.counts.pending
+  const { counts } = view
+  const activePublication = view.publications.find(publication => publication.revokedAt === null)
+  const openAssessments = view.students.flatMap(student => student.stations.filter(isOpen).map(cell => ({ student, cell })))
+  const students = view.students
+    .filter(student => filter === 'ALL' || student.stations.some(cell => cell.status === filter))
+    .sort(byAttention)
+  const singleStation = view.stations.length === 1
+  const filters: { value: AssessmentFilter; label: string; count: number }[] = [
+    { value: 'ALL', label: 'Todas', count: counts.expected },
+    { value: 'DRAFT', label: 'Rascunhos', count: counts.drafts },
+    { value: 'PENDING', label: 'Pendentes', count: counts.pending },
+    { value: 'FINALIZED', label: 'Finalizadas', count: counts.finalized },
+    { value: 'ABSENT', label: 'Ausentes', count: counts.absent },
+    ...(counts.cancelled || filter === 'CANCELLED'
+      ? [{ value: 'CANCELLED' as const, label: 'Canceladas', count: counts.cancelled }]
+      : []),
+  ]
+
+  function cellAction(student: StudentResult, cell: StationCell, stationTitle: string) {
+    if (cell.status === 'FINALIZED') {
+      return (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          aria-label={`Ver avaliação de ${student.name} em ${stationTitle}`}
+          onClick={() => void openAssessment(cell.stationId, student.studentId)}
+        >
+          Ver avaliação
+        </Button>
+      )
+    }
+    if (status !== 'OPEN' && status !== 'CLOSED') return null
+    const label = cell.occurrence ? 'Editar ocorrência' : 'Registrar ocorrência'
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        aria-label={`${label} para ${student.name} em ${stationTitle}`}
+        onClick={() => {
+          setError('')
+          setOccurrenceTarget({ stationId: cell.stationId, stationTitle, studentId: student.studentId, studentName: student.name })
+          setOccurrenceKind(cell.occurrence?.kind ?? 'ABSENT')
+          setOccurrenceReason(cell.occurrence?.reason ?? '')
+        }}
+      >
+        {label}
+      </Button>
+    )
+  }
 
   return (
-    <div className="space-y-6">
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <CardTitle>Reconciliação e resultados</CardTitle>
-            <CardDescription>
-              Acompanhe avaliações esperadas, encerre a prova, consolide notas ponderadas e publique resultados.
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void refreshAll()}>
-              <RefreshCw />
-              Atualizar
-            </Button>
-            {view.exam.status === 'OPEN' && (
-              <Button variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmClose(true)}>
-                <Lock />
-                Encerrar prova
-              </Button>
-            )}
-            {view.exam.status === 'CLOSED' && (
-              <Button size="sm" disabled={busy} onClick={() => void handlePublish()}>
-                <Send />
-                {view.needsRepublication ? 'Publicar nova versão' : 'Publicar resultados'}
-              </Button>
-            )}
-            {(view.exam.status === 'CLOSED' || view.exam.status === 'PUBLISHED') && (
-              <Button variant="outline" size="sm" disabled={busy} onClick={() => void handleExportCsv()}>
-                <Download />
-                Exportar CSV
-              </Button>
-            )}
-          </div>
-        </CardHeader>
+    <>
+      {pageHeader}
+      <Tabs value={tab} onValueChange={value => setTab(value as ExamDetailTab)}>
+        <TabsList aria-label="Detalhe da prova">
+          <TabsTrigger value="assessments">Avaliações</TabsTrigger>
+          {stations && <TabsTrigger value="stations">Estações</TabsTrigger>}
+          <TabsTrigger value="report">Relatório</TabsTrigger>
+        </TabsList>
 
-        <CardContent className="space-y-5">
-          {error && (
-            <Alert variant="destructive" role="alert">
-              <AlertCircle />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-
+        <div className="mt-6 space-y-3 empty:hidden">
+          {!dialogOpen && errorAlert}
           {notice && (
             <Alert variant="success" role="status">
               <CheckCircle2 />
               <AlertDescription>{notice}</AlertDescription>
             </Alert>
           )}
-
           {view.needsRepublication && (
             <Alert variant="warning">
               <AlertTriangle />
               <AlertDescription>
-                Houve retificação após a publicação anterior. Revise as notas consolidadas e publique uma nova versão.
+                Houve retificação após a publicação anterior. Revise as notas e publique uma nova versão.
               </AlertDescription>
             </Alert>
           )}
-
           {activePublication && (
             <Alert variant="success">
               <CheckCircle2 />
@@ -452,359 +523,329 @@ export default function ExamResults({
               </AlertDescription>
             </Alert>
           )}
-
-          {confirmClose && view.exam.status === 'OPEN' && (
-            <Alert variant="warning">
-              <AlertTriangle />
-              <AlertDescription className="space-y-3">
-                <p>
-                  Confirmar encerramento da prova?{' '}
-                  {pendingCount > 0
-                    ? `Ainda há ${pluralize(view.counts.drafts, 'rascunho', 'rascunhos')} e ${pluralize(view.counts.pending, 'avaliação pendente', 'avaliações pendentes')}. Nenhum rascunho será descartado, mas novos envios serão bloqueados.`
-                    : 'Todas as avaliações esperadas estão concluídas ou com ocorrência registrada.'}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="destructive" disabled={busy} onClick={() => void handleCloseExam()}>
-                    Confirmar encerramento
-                  </Button>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirmClose(false)}>
-                    Cancelar
-                  </Button>
-                </div>
-              </AlertDescription>
-            </Alert>
+          {justClosed && status === 'CLOSED' && (
+            <StatePanel
+              role="status"
+              icon={openAssessments.length ? AlertTriangle : CheckCircle2}
+              tone={openAssessments.length ? 'warning' : 'success'}
+              title="Prova encerrada"
+              action={tab !== 'report' && <Button variant="outline" onClick={() => setTab('report')}>Ver relatório</Button>}
+            >
+              {openAssessments.length
+                ? `${openAssessments.length === 1 ? 'Uma avaliação ficou' : `${openAssessments.length} avaliações ficaram`} sem nota. Os rascunhos foram preservados e novos envios estão bloqueados.`
+                : `${counts.finalized === 1 ? 'A avaliação foi finalizada' : `As ${counts.finalized} avaliações foram finalizadas`}. O relatório da turma está pronto para consulta.`}
+            </StatePanel>
           )}
+        </div>
 
-          <div className="flex flex-wrap gap-2">
-            <Badge variant="outline">Esperadas: {view.counts.expected}</Badge>
-            <Badge variant="success">Finalizadas: {view.counts.finalized}</Badge>
-            <Badge variant="warning">Rascunhos: {view.counts.drafts}</Badge>
-            <Badge variant="secondary">Pendentes: {view.counts.pending}</Badge>
-            <Badge variant="secondary">Ausentes: {view.counts.absent}</Badge>
-            <Badge variant="secondary">Canceladas: {view.counts.cancelled}</Badge>
+        <TabsContent value="assessments">
+          <div className="mb-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <div role="group" aria-label="Filtrar avaliações por situação" className="flex flex-wrap gap-2">
+              {filters.map(option => (
+                <Button
+                  key={option.value}
+                  size="sm"
+                  variant={filter === option.value ? 'default' : 'outline'}
+                  aria-pressed={filter === option.value}
+                  onClick={() => setFilter(option.value)}
+                >
+                  {option.label} {option.count}
+                </Button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1 text-[15px] text-muted-foreground">
+              <UpdatedAgo at={updatedAt} />
+              <Button variant="ghost" size="icon" aria-label="Atualizar" title="Atualizar" disabled={busy} onClick={() => void refreshAll()}>
+                <RefreshCw className={cn(busy && 'animate-spin')} />
+              </Button>
+            </div>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-border bg-zinc-50 text-xs uppercase text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Estudante</th>
-                  <th className="px-4 py-3 font-medium">Situação</th>
-                  <th className="px-4 py-3 font-medium">Nota final</th>
-                  {view.stations.map(station => (
-                    <th key={station.id} className="px-4 py-3 font-medium">
-                      {station.title} <span className="normal-case">(peso {station.weight})</span>
-                    </th>
-                  ))}
-                  {(view.exam.status === 'CLOSED' || view.exam.status === 'PUBLISHED') && (
-                    <th className="px-4 py-3 font-medium">Relatório</th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border bg-card">
-                {view.students.map(student => {
-                  const byStation = new Map(student.stations.map(cell => [cell.stationId, cell]))
-                  return (
-                    <tr key={student.studentId}>
-                      <td className="px-4 py-3 align-top">
-                        <div className="font-medium text-foreground">{student.name}</div>
-                        <div className="font-mono text-xs text-muted-foreground">{student.registration}</div>
-                      </td>
-                      <td className="px-4 py-3 align-top">
-                        <Badge variant={studentStatusVariant[student.status]}>
-                          {studentStatusLabel[student.status]}
-                        </Badge>
-                      </td>
-                      <td className="px-4 py-3 align-top font-mono font-semibold text-foreground">
-                        {formatScore(student.finalScore)}
-                      </td>
-                      {view.stations.map(station => {
-                        const cell = byStation.get(station.id)
-                        if (!cell) {
+          {students.length === 0 ? (
+            <p role="status" className="text-[15px] text-muted-foreground">
+              {filter === 'ALL' ? 'Nenhum estudante elegível nesta prova.' : 'Nenhuma avaliação nesta situação.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+              <table role="table" className="w-full text-left text-[15px] max-md:block">
+                <thead role="rowgroup" className="border-b border-border text-muted-foreground max-md:sr-only">
+                  <tr role="row" className="h-12">
+                    <th role="columnheader" className="px-6 font-medium">Estudante</th>
+                    {view.stations.map(station => (
+                      <th role="columnheader" key={station.id} className="px-4 font-medium">{station.title}, peso {weightFormat.format(station.weight)}</th>
+                    ))}
+                    <th role="columnheader" className="px-4 font-medium whitespace-nowrap">Nota final</th>
+                    {(singleStation || settled) && <th role="columnheader" className="px-6"><span className="sr-only">Ações</span></th>}
+                  </tr>
+                </thead>
+                <tbody role="rowgroup" className="divide-y divide-border max-md:block">
+                  {students.map(student => {
+                    const cells = new Map(student.stations.map(cell => [cell.stationId, cell]))
+                    const only = singleStation ? cells.get(view.stations[0].id) : undefined
+                    return (
+                      <tr role="row" key={student.studentId} className="max-md:grid max-md:gap-3 max-md:p-4 md:h-[76px]">
+                        <td role="cell" className="min-w-0 md:px-6 md:py-3">
+                          <div className="leading-6 font-semibold wrap-anywhere">{student.name}</div>
+                          <div className="text-sm text-muted-foreground wrap-anywhere">{student.registration}</div>
+                        </td>
+                        {view.stations.map(station => {
+                          const cell = cells.get(station.id)
                           return (
-                            <td key={station.id} className="px-4 py-3 align-top text-xs text-muted-foreground">
-                              Não elegível
+                            <td role="cell" key={station.id} className="md:px-4 md:py-3">
+                              <span className="mb-1 block text-sm text-muted-foreground md:hidden">{station.title}, peso {weightFormat.format(station.weight)}</span>
+                              {cell ? (
+                                <div className="flex flex-col items-start gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <Badge variant={cellStatusVariant[cell.status]}>{cellStatusLabel[cell.status]}</Badge>
+                                    {!singleStation && cell.score !== null && <span className="font-semibold">{formatScore(cell.score)}</span>}
+                                  </div>
+                                  {cell.rectificationCount > 0 && (
+                                    <span className="text-sm text-warning">Retificada {pluralize(cell.rectificationCount, 'vez', 'vezes')}</span>
+                                  )}
+                                  {cell.occurrence && <span className="max-w-[32ch] text-sm text-muted-foreground wrap-anywhere">{cell.occurrence.reason}</span>}
+                                  {!singleStation && cellAction(student, cell, station.title)}
+                                </div>
+                              ) : <span className="text-muted-foreground">Não elegível</span>}
                             </td>
                           )
-                        }
-                        return (
-                          <td key={station.id} className="px-4 py-3 align-top">
-                            <div className="space-y-1.5">
-                              {cell.status === 'FINALIZED' ? (
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono font-medium text-foreground">
-                                    {formatScore(cell.score)}
-                                  </span>
-                                  {cell.rectificationCount > 0 && (
-                                    <Badge variant="warning">Retificada ({cell.rectificationCount})</Badge>
-                                  )}
-                                </div>
-                              ) : (
-                                <Badge variant={cell.status === 'DRAFT' ? 'warning' : 'secondary'}>
-                                  {cellStatusLabel[cell.status]}
-                                </Badge>
+                        })}
+                        <td role="cell" className="whitespace-nowrap md:px-4 md:py-3">
+                          <span className="text-sm text-muted-foreground md:hidden">Nota final: </span>
+                          {student.finalScore !== null
+                            ? <span className="font-semibold">{formatScore(student.finalScore)}</span>
+                            : <span className="text-muted-foreground">Sem nota</span>}
+                        </td>
+                        {(singleStation || settled) && (
+                          <td role="cell" className="md:px-6 md:py-3">
+                            <div className="flex flex-wrap gap-2 md:justify-end">
+                              {only && cellAction(student, only, view.stations[0].title)}
+                              {settled && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={busy}
+                                  aria-label={`Baixar relatório em PDF de ${student.name}`}
+                                  onClick={() => void handleExportPdf(student.studentId)}
+                                >
+                                  <FileDown />PDF
+                                </Button>
                               )}
-                              {cell.occurrence && (
-                                <div className="text-xs text-muted-foreground">{cell.occurrence.reason}</div>
-                              )}
-                              {cell.status === 'FINALIZED' &&
-                                (view.exam.status === 'CLOSED' || view.exam.status === 'PUBLISHED') && (
-                                  <div>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-7 px-2 text-xs"
-                                      disabled={busy}
-                                      onClick={() => void openRectification(station.id, student.studentId)}
-                                    >
-                                      <Pencil className="size-3" />
-                                      Retificar
-                                    </Button>
-                                  </div>
-                                )}
-                              {cell.status !== 'FINALIZED' &&
-                                (view.exam.status === 'OPEN' || view.exam.status === 'CLOSED') && (
-                                  <div>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-7 px-2 text-xs"
-                                      disabled={busy}
-                                      onClick={() => {
-                                        setOccurrenceTarget({
-                                          stationId: station.id,
-                                          stationTitle: station.title,
-                                          studentId: student.studentId,
-                                          studentName: student.name,
-                                        })
-                                        setOccurrenceKind(cell.occurrence?.kind ?? 'ABSENT')
-                                        setOccurrenceReason(cell.occurrence?.reason ?? '')
-                                      }}
-                                    >
-                                      <UserX className="size-3" />
-                                      Ocorrência
-                                    </Button>
-                                  </div>
-                                )}
                             </div>
                           </td>
-                        )
-                      })}
-                      {(view.exam.status === 'CLOSED' || view.exam.status === 'PUBLISHED') && (
-                        <td className="px-4 py-3 align-top">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8 px-2.5 text-xs"
-                            disabled={busy}
-                            onClick={() => void handleExportPdf(student.studentId)}
-                          >
-                            <FileDown className="size-3.5" />
-                            PDF
-                          </Button>
-                        </td>
-                      )}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {occurrenceTarget && (
-            <>
-              <Separator />
-              <form onSubmit={handleRecordOccurrence} className="space-y-4 rounded-xl border border-border bg-zinc-50/70 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Registrar ocorrência — {occurrenceTarget.studentName} ({occurrenceTarget.stationTitle})
-                  </h3>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setOccurrenceTarget(undefined)}>
-                    Fechar
-                  </Button>
-                </div>
-                <fieldset disabled={busy} className="grid grid-cols-1 gap-4 sm:grid-cols-[200px_1fr_auto] sm:items-end">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="occ-kind">Tipo</Label>
-                    <select
-                      id="occ-kind"
-                      value={occurrenceKind}
-                      onChange={e => setOccurrenceKind(e.target.value as 'ABSENT' | 'CANCELLED')}
-                      className="flex h-11 w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
-                    >
-                      <option value="ABSENT">Ausente</option>
-                      <option value="CANCELLED">Cancelada</option>
-                    </select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="occ-reason">Motivo</Label>
-                    <Input
-                      id="occ-reason"
-                      required
-                      maxLength={500}
-                      value={occurrenceReason}
-                      placeholder="Descreva a justificativa da ocorrência"
-                      onChange={e => setOccurrenceReason(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit">Salvar ocorrência</Button>
-                </fieldset>
-              </form>
-            </>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
+        </TabsContent>
 
-          {detail && (
-            <>
-              <Separator />
-              <div className="space-y-4 rounded-xl border border-border bg-zinc-50/70 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-semibold text-foreground">
-                      Retificar avaliação — {detail.studentName} ({detail.studentRegistration})
-                    </h3>
-                    <p className="text-xs text-muted-foreground">
-                      {detail.stationTitle} · Nota atual {formatScore(detail.score)} · Examinador {detail.examinerName}
-                    </p>
-                  </div>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setDetail(undefined)}>
-                    Fechar
-                  </Button>
-                </div>
+        {stations && <TabsContent value="stations">{stations}</TabsContent>}
 
-                <form onSubmit={submitRectification} className="space-y-4">
-                  <fieldset disabled={busy} className="space-y-3">
-                    {detail.criteria.map(criterion => (
-                      <div key={criterion.position} className="space-y-1.5 rounded-lg border border-border bg-card p-3">
-                        <div className="text-sm font-medium text-foreground">
-                          {criterion.position}. {criterion.label}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {criterion.options.map(option => {
-                            const selected = rectifyAnswers[criterion.position] === option.id
-                            return (
-                              <Button
-                                key={option.id}
-                                type="button"
-                                size="sm"
-                                variant={selected ? 'default' : 'outline'}
-                                onClick={() =>
-                                  setRectifyAnswers(prev => ({ ...prev, [criterion.position]: option.id }))
-                                }
-                              >
-                                {option.label} ({option.points} pt)
-                              </Button>
-                            )
-                          })}
-                        </div>
-                      </div>
+        <TabsContent value="report" className="space-y-6">
+          {collective && <CollectiveReportDashboard report={collective} students={view.students} counts={counts} />}
+          <Card>
+            <CardHeader><CardTitle>Publicações e auditoria</CardTitle></CardHeader>
+            <CardContent className="space-y-6">
+              {view.publications.length > 0 && (
+                <section>
+                  <h3 className="mb-2 text-[15px] font-semibold">Versões publicadas</h3>
+                  <ul className="divide-y divide-border border-y border-border text-[15px]">
+                    {view.publications.map(publication => (
+                      <li key={publication.version} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                        <span>Versão {publication.version}, {formatDateTime(publication.publishedAt)}</span>
+                        <Badge variant={publication.revokedAt ? 'secondary' : 'success'}>
+                          {publication.revokedAt ? `Revogada em ${formatDateTime(publication.revokedAt)}` : 'Ativa'}
+                        </Badge>
+                      </li>
                     ))}
+                  </ul>
+                </section>
+              )}
+              <section>
+                <h3 className="mb-2 text-[15px] font-semibold">Eventos registrados ({audit.length})</h3>
+                {audit.length > 0 ? (
+                  <ul className="divide-y divide-border border-y border-border text-[15px]">
+                    {audit.map(event => (
+                      <li key={event.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3">
+                        <span className="min-w-0 wrap-anywhere">
+                          <span className="font-medium">{auditLabel[event.eventType] ?? event.eventType}</span>
+                          <span className="text-muted-foreground"> por {event.actorEmail}</span>
+                        </span>
+                        <span className="text-sm text-muted-foreground">{formatDateTime(event.occurredAt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-[15px] text-muted-foreground">Nenhum evento registrado para esta prova.</p>}
+              </section>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor="rectify-reason">Motivo da retificação</Label>
-                      <Input
-                        id="rectify-reason"
-                        required
-                        maxLength={500}
-                        value={rectifyReason}
-                        placeholder="Informe a justificativa institucional para a retificação"
-                        onChange={e => setRectifyReason(e.target.value)}
-                      />
-                    </div>
+      {confirmClose && status === 'OPEN' && (
+        <Dialog open onOpenChange={open => { if (!open && !busy) setConfirmClose(false) }}>
+          <DialogContent showCloseButton={false} className="max-w-[560px]">
+            <DialogHeader className="pr-0">
+              <DialogTitle>
+                {openAssessments.length
+                  ? `Encerrar com ${pluralize(openAssessments.length, 'avaliação', 'avaliações')} em aberto?`
+                  : 'Encerrar a prova?'}
+              </DialogTitle>
+              <DialogDescription>
+                {openAssessments.length
+                  ? `${exam.title} tem ${counts.finalized} de ${pluralize(counts.expected, 'avaliação finalizada', 'avaliações finalizadas')}. Os rascunhos serão preservados, mas novos envios ficam bloqueados. ${openAssessments.length === 1 ? 'Esta ainda não tem' : 'Estas ainda não têm'} nota:`
+                  : 'Todas as avaliações estão finalizadas ou têm ocorrência registrada. Depois de encerrar, novos envios ficam bloqueados.'}
+              </DialogDescription>
+            </DialogHeader>
+            {errorAlert}
+            {openAssessments.length > 0 && (
+              <ul className="max-h-[40dvh] divide-y divide-border overflow-y-auto border-y border-border">
+                {openAssessments.map(({ student, cell }) => (
+                  <li key={`${student.studentId}:${cell.stationId}`} className="flex items-center justify-between gap-4 py-2.5 text-[15px]">
+                    <span className="min-w-0 wrap-anywhere">
+                      <span className="block font-semibold">{student.name}</span>
+                      <span className="block text-sm text-muted-foreground">
+                        {view.stations.find(station => station.id === cell.stationId)?.title}
+                      </span>
+                    </span>
+                    <Badge variant={cellStatusVariant[cell.status]}>{cellStatusLabel[cell.status]}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <DialogFooter className="pt-0">
+              <Button variant="outline-destructive" disabled={busy} onClick={() => void handleCloseExam()}>
+                {openAssessments.length ? 'Encerrar mesmo assim' : 'Encerrar prova'}
+              </Button>
+              <Button autoFocus disabled={busy} onClick={() => setConfirmClose(false)}>Voltar às avaliações</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
-                    <div className="flex justify-end">
-                      <Button type="submit">Confirmar retificação</Button>
-                    </div>
-                  </fieldset>
-                </form>
+      {occurrenceTarget && (
+        <Dialog open onOpenChange={open => { if (!open && !busy) setOccurrenceTarget(undefined) }}>
+          <DialogContent showCloseButton={false} disableClose={busy} className="max-w-[520px]">
+            <DialogHeader>
+              <DialogTitle>Registrar ocorrência</DialogTitle>
+              <DialogDescription>{occurrenceTarget.studentName}, {occurrenceTarget.stationTitle}. A ocorrência não vira nota zero.</DialogDescription>
+            </DialogHeader>
+            <form onSubmit={handleRecordOccurrence}>
+              <fieldset disabled={busy} className="space-y-5">
+                {errorAlert}
+                <div className="space-y-2">
+                  <Label htmlFor="occ-kind">Tipo</Label>
+                  <select
+                    id="occ-kind"
+                    value={occurrenceKind}
+                    onChange={event => setOccurrenceKind(event.target.value as 'ABSENT' | 'CANCELLED')}
+                    className="flex h-11 w-full rounded-[10px] border border-input bg-card px-3 text-[15px]"
+                  >
+                    <option value="ABSENT">Ausente</option>
+                    <option value="CANCELLED">Cancelada</option>
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="occ-reason">Motivo</Label>
+                  <Input id="occ-reason" required maxLength={500} value={occurrenceReason} onChange={event => setOccurrenceReason(event.target.value)} />
+                </div>
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => setOccurrenceTarget(undefined)}>Cancelar</Button>
+                  <Button type="submit">Salvar ocorrência</Button>
+                </DialogFooter>
+              </fieldset>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
 
-                {detail.rectifications.length > 0 && (
-                  <div className="space-y-2 pt-2">
-                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Histórico de retificações
-                    </h4>
-                    <ul className="divide-y divide-border rounded-lg border border-border bg-card text-xs">
-                      {detail.rectifications.map(item => (
-                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                          <div>
-                            <span className="font-mono font-medium">
-                              {formatScore(item.previousScore)} → {formatScore(item.newScore)}
-                            </span>
-                            <span className="mx-1.5 text-muted-foreground">·</span>
-                            <span>{item.reason}</span>
+      {detail && (
+        <Dialog open onOpenChange={open => { if (!open && !busy) setDetail(undefined) }}>
+          <DialogContent disableClose={busy} className="max-w-[640px]">
+            <DialogHeader>
+              <DialogTitle className="wrap-anywhere">{rectifying ? 'Retificar avaliação' : 'Avaliação'} de {detail.studentName}</DialogTitle>
+              <DialogDescription>{detail.stationTitle}. Nota {formatScore(detail.score)}, avaliada por {detail.examinerName}.</DialogDescription>
+            </DialogHeader>
+            {errorAlert}
+            <form onSubmit={submitRectification}>
+              <fieldset disabled={busy} className="space-y-5">
+                <ol className="divide-y divide-border border-y border-border">
+                  {detail.criteria.map(criterion => {
+                    const answer = criterion.options.find(option => option.id === detail.answers[criterion.position])
+                    return (
+                      <li key={criterion.position} className={cn('py-3 text-[15px]', !rectifying && 'flex items-start justify-between gap-4')}>
+                        <span id={`criterion-${criterion.position}`} className="font-medium wrap-anywhere">{criterion.label}</span>
+                        {rectifying ? (
+                          <div role="group" aria-labelledby={`criterion-${criterion.position}`} className="mt-2.5 flex flex-wrap gap-2">
+                            {criterion.options.map(option => {
+                              const chosen = rectifyAnswers[criterion.position] === option.id
+                              return (
+                                <Button
+                                  key={option.id}
+                                  type="button"
+                                  size="sm"
+                                  variant={chosen ? 'default' : 'outline'}
+                                  aria-pressed={chosen}
+                                  onClick={() => setRectifyAnswers(previous => ({ ...previous, [criterion.position]: option.id }))}
+                                  className="h-auto min-h-10 py-2 text-left whitespace-normal"
+                                >
+                                  {option.label} ({weightFormat.format(option.points)} pt)
+                                </Button>
+                              )
+                            })}
                           </div>
+                        ) : (
+                          <span className="shrink-0 text-right text-muted-foreground max-sm:max-w-[45%]">
+                            {answer ? `${answer.label}, ${weightFormat.format(answer.points)} pt` : 'Sem resposta'}
+                          </span>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ol>
+                {rectifying && (
+                  <div className="space-y-2">
+                    <Label htmlFor="rectify-reason">Motivo da retificação</Label>
+                    <Input id="rectify-reason" required maxLength={500} value={rectifyReason} onChange={event => setRectifyReason(event.target.value)} />
+                  </div>
+                )}
+                {detail.rectifications.length > 0 && (
+                  <section>
+                    <h3 className="mb-2 text-[15px] font-semibold">Histórico de retificações</h3>
+                    <ul className="divide-y divide-border border-y border-border text-sm">
+                      {detail.rectifications.map(item => (
+                        <li key={item.id} className="flex flex-wrap justify-between gap-x-4 gap-y-1 py-2.5">
+                          <span className="font-semibold">{formatScore(item.previousScore)} → {formatScore(item.newScore)}</span>
                           <span className="text-muted-foreground">{formatDateTime(item.rectifiedAt)}</span>
+                          <span className="w-full wrap-anywhere">{item.reason}</span>
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </section>
                 )}
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {collective && (
-        <CollectiveReportDashboard
-          report={collective}
-          students={view.students}
-          counts={view.counts}
-        />
+                {settled && (
+                  <DialogFooter>
+                    {rectifying ? <>
+                      <Button key="cancel" type="button" variant="outline" onClick={() => setRectifying(false)}>Cancelar</Button>
+                      <Button key="confirm" type="submit">Confirmar retificação</Button>
+                    </> : (
+                      <Button key="start" type="button" variant="outline" onClick={() => {
+                        setRectifyAnswers(Object.fromEntries(Object.entries(detail.answers).map(([position, id]) => [Number(position), id])))
+                        setRectifying(true)
+                      }}>
+                        Retificar avaliação
+                      </Button>
+                    )}
+                  </DialogFooter>
+                )}
+              </fieldset>
+            </form>
+          </DialogContent>
+        </Dialog>
       )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <History className="size-4" />
-            Publicações e trilha de auditoria
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {view.publications.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Versões publicadas
-              </h3>
-              <ul className="divide-y divide-border rounded-lg border border-border text-xs">
-                {view.publications.map(pub => (
-                  <li key={pub.version} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-                    <span className="font-medium">
-                      Versão {pub.version} · {formatDateTime(pub.publishedAt)}
-                    </span>
-                    <Badge variant={pub.revokedAt ? 'secondary' : 'success'}>
-                      {pub.revokedAt ? `Revogada em ${formatDateTime(pub.revokedAt)}` : 'Ativa'}
-                    </Badge>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Eventos auditados ({audit.length})
-            </h3>
-            {audit.length > 0 ? (
-              <ul className="divide-y divide-border rounded-lg border border-border text-xs">
-                {audit.map(event => (
-                  <li key={event.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-                    <div>
-                      <span className="font-medium text-foreground">
-                        {auditLabel[event.eventType] ?? event.eventType}
-                      </span>
-                      <span className="mx-1.5 text-muted-foreground">·</span>
-                      <span className="text-muted-foreground">{event.actorEmail}</span>
-                    </div>
-                    <span className="text-muted-foreground">{formatDateTime(event.occurredAt)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-xs text-muted-foreground">Nenhum evento registrado para esta prova.</p>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+    </>
   )
 }

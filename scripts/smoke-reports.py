@@ -133,6 +133,14 @@ def main():
         matching = [e for e in history["exams"] if e["examId"] == exam["id"]]
         assert len(matching) == 1 and matching[0]["finalScore"] == 5.0 and matching[0]["publishedVersion"] == 1
 
+        latest, _ = coordinator.request(management + "/students/latest-exams")
+        by_student = {item["studentId"]: item for item in latest}
+        assert by_student[student_done["id"]]["examId"] == exam["id"]
+        assert by_student[student_done["id"]]["progress"] == "COMPLETE"
+        assert by_student[student_done["id"]]["finalScore"] == 5.0
+        assert by_student[student_draft["id"]]["progress"] == "IN_PROGRESS"
+        assert by_student[student_draft["id"]]["finalScore"] is None
+
         # 6. Policy ON (show everything) -> PDF contains criteria, weight, notes, and non-signature provenance
         coordinator.request(management + "/report-policy", "PUT", {
             "showCriteria": True, "showWeights": True, "showObservations": True,
@@ -187,6 +195,7 @@ def main():
         assert "INDIVIDUAL_REPORT_PDF_EXPORTED" in types
 
         evaluator.request(management + "/report-policy", expected=404)
+        evaluator.request(management + "/students/latest-exams", expected=404)
         visitor.request(exam_path + "/collective-report", expected=404)
         visitor.request(f"{management}/students/{student_done['id']}/history", expected=404)
     finally:

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -28,21 +29,77 @@ beforeEach(() => {
   request.mockReset()
 })
 
-function renderResults() {
+function renderResults(stations?: ReactNode) {
   const onSessionEnded = vi.fn()
-  render(<ExamResults tenant={1} exam={exam} onExamUpdated={vi.fn()} onSessionEnded={onSessionEnded} />)
+  render(<ExamResults tenant={1} exam={exam} description="Turma A" stations={stations} onBack={vi.fn()} onExamUpdated={vi.fn()} onSessionEnded={onSessionEnded} />)
   return { onSessionEnded, user: userEvent.setup() }
 }
 
-it('avisa sobre pendências e permite cancelar o encerramento sem gravar', async () => {
+it('lista as avaliações em aberto antes de encerrar e permite voltar sem gravar', async () => {
   request.mockResolvedValueOnce(openResults).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
   const { user } = renderResults()
   await user.click(await screen.findByRole('button', { name: 'Encerrar prova' }))
-  expect(screen.getByText(/0 rascunhos e 1 avaliação pendente/)).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Cancelar' }))
-  expect(screen.queryByRole('button', { name: 'Confirmar encerramento' })).not.toBeInTheDocument()
+  const dialog = within(screen.getByRole('dialog', { name: 'Encerrar com 1 avaliação em aberto?' }))
+  expect(dialog.getByText(/tem 0 de 1 avaliação finalizada/)).toBeVisible()
+  expect(dialog.getByText('Estudante teste')).toBeVisible()
+  expect(dialog.getByText('Pendente')).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: 'Voltar às avaliações' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Publicar resultados' })).not.toBeInTheDocument()
   expect(request).toHaveBeenCalledTimes(3)
+})
+
+it('filtra as avaliações por situação e separa estações e relatório em abas', async () => {
+  const finalized = { ...pendingCell, status: 'FINALIZED', score: 7.5, rectificationCount: 0 }
+  request.mockResolvedValueOnce({
+    ...openResults,
+    counts: { ...openResults.counts, expected: 2, finalized: 1 },
+    students: [{ ...student, studentId: 1, name: 'Ana Souza', status: 'COMPLETE', finalScore: 7.5, stations: [finalized] }, student],
+  }).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
+  const { user } = renderResults(<p>Configuração das estações</p>)
+  expect(await screen.findByRole('button', { name: 'Todas 2' })).toHaveAttribute('aria-pressed', 'true')
+  const rows = screen.getAllByRole('row').slice(1)
+  expect(rows[0]).toHaveTextContent('Estudante teste')
+  expect(within(rows[1]).getByRole('button', { name: 'Ver avaliação de Ana Souza em Orientação' })).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Finalizadas 1' }))
+  expect(screen.queryByText('Estudante teste')).not.toBeInTheDocument()
+  expect(screen.getByRole('row', { name: /Ana Souza/ })).toHaveTextContent('7,50')
+  await user.click(screen.getByRole('button', { name: 'Ausentes 0' }))
+  expect(screen.getByText('Nenhuma avaliação nesta situação.')).toBeVisible()
+
+  await user.click(screen.getByRole('tab', { name: 'Estações' }))
+  expect(screen.getByText('Configuração das estações')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Relatório' }))
+  expect(screen.getByText('Nenhum evento registrado para esta prova.')).toBeVisible()
+})
+
+it('avisa que o relatório está pronto depois de encerrar com tudo finalizado', async () => {
+  const complete = {
+    ...openResults,
+    counts: { ...openResults.counts, finalized: 1, pending: 0 },
+    students: [{ ...student, status: 'COMPLETE', finalScore: 8, stations: [{ ...pendingCell, status: 'FINALIZED', score: 8, rectificationCount: 0 }] }],
+  }
+  const closed = { ...complete, exam: { ...exam, status: 'CLOSED' } }
+  request.mockResolvedValueOnce(complete).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(closed).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
+  const { user } = renderResults()
+  await user.click(await screen.findByRole('button', { name: 'Encerrar prova' }))
+  await user.click(within(screen.getByRole('dialog', { name: 'Encerrar a prova?' })).getByRole('button', { name: 'Encerrar prova' }))
+  expect(await screen.findByText('A avaliação foi finalizada. O relatório da turma está pronto para consulta.')).toBeVisible()
+  expect(request).toHaveBeenCalledWith(examPath + '/closing', 'PUT')
+  await user.click(screen.getByRole('button', { name: 'Ver relatório' }))
+  expect(screen.getByRole('tab', { name: 'Relatório' })).toHaveAttribute('aria-selected', 'true')
+})
+
+it('oferece nova tentativa quando as avaliações não carregam', async () => {
+  request.mockRejectedValueOnce(new HttpError(503, 'Indisponível')).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
+    .mockResolvedValueOnce(openResults).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
+  const { user } = renderResults()
+  expect(await screen.findByText('Não foi possível carregar as avaliações')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+  expect(await screen.findByRole('row', { name: /Estudante teste/ })).toBeVisible()
 })
 
 it('preserva a justificativa após falha e registra cancelamento sem atribuir nota zero', async () => {
@@ -57,7 +114,7 @@ it('preserva a justificativa após falha e registra cancelamento sem atribuir no
       }] }],
     }).mockResolvedValueOnce([])
   const { user } = renderResults()
-  await user.click(await screen.findByRole('button', { name: 'Ocorrência' }))
+  await user.click(await screen.findByRole('button', { name: 'Registrar ocorrência para Estudante teste em Orientação' }))
   await user.selectOptions(screen.getByLabelText('Tipo'), 'CANCELLED')
   const reasonInput = screen.getByLabelText('Motivo')
   await user.click(screen.getByRole('button', { name: 'Salvar ocorrência' }))
@@ -68,9 +125,9 @@ it('preserva a justificativa após falha e registra cancelamento sem atribuir no
   expect(reasonInput).toHaveValue(reason)
 
   await user.click(screen.getByRole('button', { name: 'Salvar ocorrência' }))
-  expect(await screen.findByText('Canceladas: 1')).toBeVisible()
+  expect(await screen.findByRole('button', { name: 'Canceladas 1' })).toBeVisible()
   const row = screen.getByRole('row', { name: /Estudante teste/ })
-  expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('—')
+  expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('Sem nota')
   expect(within(row).getByText(reason)).toBeVisible()
   expect(screen.queryByLabelText('Motivo')).not.toBeInTheDocument()
   expect(request).toHaveBeenCalledWith(occurrencePath, 'PUT', { kind: 'CANCELLED', reason })
@@ -111,7 +168,10 @@ it('retifica uma avaliação publicada com justificativa e libera a republicaç�
     .mockResolvedValueOnce(republish).mockResolvedValueOnce(undefined).mockResolvedValueOnce([])
   const { user } = renderResults()
 
-  await user.click(await screen.findByRole('button', { name: 'Retificar' }))
+  await user.click(await screen.findByRole('button', { name: 'Ver avaliação de Estudante teste em Orientação' }))
+  expect(await screen.findByText('Orienta o retorno')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Integral (2 pt)' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Retificar avaliação' }))
   await user.click(await screen.findByRole('button', { name: 'Integral (2 pt)' }))
   const confirm = screen.getByRole('button', { name: 'Confirmar retificação' })
   await user.click(confirm)
@@ -119,9 +179,10 @@ it('retifica uma avaliação publicada com justificativa e libera a republicaç�
   await user.type(screen.getByLabelText('Motivo da retificação'), reason)
   await user.click(confirm)
 
-  expect(await screen.findByRole('button', { name: 'Publicar nova versão' })).toBeVisible()
-  expect(screen.getByText('5,00 → 10,00')).toBeVisible()
+  expect(await screen.findByText('5,00 → 10,00')).toBeVisible()
   expect(screen.getByText(reason)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Fechar' }))
+  expect(await screen.findByRole('button', { name: 'Publicar nova versão' })).toBeVisible()
   expect(request).toHaveBeenCalledWith(examPath + '/stations/4/students/2/rectifications', 'POST', {
     answers: { 1: 2 }, reason,
   })

@@ -166,16 +166,16 @@ describe('ExamList', () => {
     const openPill = screen.getByRole('button', { name: /Abertas\s*1/i })
 
     expect(allPill).toHaveAttribute('aria-pressed', 'true')
-    expect(allPill).toHaveClass('border', 'border-[#23374D]', 'bg-[#23374D]', 'text-white')
+    expect(allPill).toHaveClass('border', 'border-primary', 'bg-primary', 'text-white')
     expect(openPill).toHaveAttribute('aria-pressed', 'false')
-    expect(openPill).toHaveClass('border', 'border-[#D6DFE3]', 'bg-card', 'text-[#49606E]')
+    expect(openPill).toHaveClass('border', 'border-border', 'bg-card', 'text-muted-foreground')
 
     await user.click(openPill)
 
     expect(openPill).toHaveAttribute('aria-pressed', 'true')
-    expect(openPill).toHaveClass('border', 'border-[#23374D]', 'bg-[#23374D]', 'text-white')
+    expect(openPill).toHaveClass('border', 'border-primary', 'bg-primary', 'text-white')
     expect(allPill).toHaveAttribute('aria-pressed', 'false')
-    expect(allPill).toHaveClass('border', 'border-[#D6DFE3]', 'bg-card', 'text-[#49606E]')
+    expect(allPill).toHaveClass('border', 'border-border', 'bg-card', 'text-muted-foreground')
   })
 
   it('exibe os tres estados vazios: sem provas, filtro vazio e busca sem resultado', async () => {

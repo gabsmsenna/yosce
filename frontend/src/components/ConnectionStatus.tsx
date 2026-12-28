@@ -32,12 +32,12 @@ const stateMeta: Record<
   online: {
     label: 'Online',
     className: 'border-white/20 bg-white/8 text-white',
-    iconClassName: 'text-emerald-300',
+    iconClassName: 'text-white',
   },
   syncing: {
     label: 'Sincronizando…',
-    className: 'border-amber-300/35 bg-amber-500/15 text-amber-100',
-    iconClassName: 'text-amber-200 animate-spin',
+    className: 'border-white/20 bg-white/8 text-white',
+    iconClassName: 'text-white animate-spin',
   },
   'server-unavailable': {
     label: 'Servidor indisponível',
@@ -51,6 +51,10 @@ const stateMeta: Record<
     label: 'Sem conexão',
     className: 'border-brand-light/35 bg-white/10 text-brand-light',
   },
+}
+
+export function connectionLabel(state: ConnectionState) {
+  return stateMeta[state].label
 }
 
 export function ConnectionStatus({

@@ -53,6 +53,10 @@ class ExamReportsService {
     record DashboardPairRow(long examId, long stationId, long studentId) {}
     record DashboardAssessmentRow(long examId, long stationId, long studentId, boolean finalized, BigDecimal score) {}
     record DashboardOccurrenceRow(long examId, long stationId, long studentId, String kind) {}
+    record LatestExamStationRow(long studentId, long examId, String examTitle, String examStatus, BigDecimal weight,
+                                boolean started, boolean finalized, BigDecimal score, boolean occurrence) {}
+    record LatestStudentExam(long studentId, long examId, String examTitle, String examStatus,
+                             String progress, BigDecimal finalScore) {}
     record CriterionPerformance(int position, String label, int denominator, BigDecimal averagePoints,
                                 BigDecimal maxPoints, BigDecimal averagePercent) {}
     record StationPerformance(long stationId, String title, BigDecimal weight, int expectedCount,
@@ -428,6 +432,59 @@ class ExamReportsService {
             where o.tenant_id = ?
             """).param(tenant).query(DashboardOccurrenceRow.class).list();
         return buildCoordinatorDashboard(exams, stations, eligibilities, assessments, occurrences);
+    }
+
+    /** Uma única consulta mantém prova, estações e avaliações no mesmo instante, mesmo com edições simultâneas. */
+    List<LatestStudentExam> latestStudentExams(long tenant) {
+        return buildLatestStudentExams(db.sql("""
+            with latest as (
+                select distinct on (ss.student_id) ss.tenant_id, ss.student_id, e.id as exam_id, e.title, e.status
+                from station_student ss
+                join station s on (s.tenant_id, s.id) = (ss.tenant_id, ss.station_id)
+                join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
+                where ss.tenant_id = ? and e.status <> 'PREPARATION'
+                order by ss.student_id, e.id desc
+            )
+            select l.student_id, l.exam_id, l.title as exam_title, l.status as exam_status, s.weight,
+                   a.station_id is not null as started, a.finalized_at is not null as finalized, a.score,
+                   o.station_id is not null as occurrence
+            from latest l
+            join station s on (s.tenant_id, s.exam_id) = (l.tenant_id, l.exam_id)
+            join station_student ss on (ss.tenant_id, ss.station_id, ss.student_id) = (s.tenant_id, s.id, l.student_id)
+            left join assessment a
+                on (a.tenant_id, a.station_id, a.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            left join station_student_occurrence o
+                on (o.tenant_id, o.station_id, o.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            order by l.student_id, s.id
+            """).param(tenant).query(LatestExamStationRow.class).list());
+    }
+
+    static List<LatestStudentExam> buildLatestStudentExams(List<LatestExamStationRow> rows) {
+        Map<Long, List<LatestExamStationRow>> stationsByStudent = new LinkedHashMap<>();
+        for (var row : rows) {
+            stationsByStudent.computeIfAbsent(row.studentId(), ignored -> new ArrayList<>()).add(row);
+        }
+        List<LatestStudentExam> latest = new ArrayList<>();
+        for (var stations : stationsByStudent.values()) {
+            var exam = stations.getFirst();
+            String progress = latestExamProgress(stations);
+            BigDecimal finalScore = progress.equals("COMPLETE")
+                ? ResultCalculator.weightedFinalScore(stations.stream()
+                    .map(station -> new ResultCalculator.WeightedStation(station.score(), station.weight())).toList())
+                : null;
+            latest.add(new LatestStudentExam(exam.studentId(), exam.examId(), exam.examTitle(), exam.examStatus(),
+                progress, finalScore));
+        }
+        return latest;
+    }
+
+    private static String latestExamProgress(List<LatestExamStationRow> stations) {
+        if (stations.stream().allMatch(LatestExamStationRow::finalized)) return "COMPLETE";
+        if (stations.stream().allMatch(station -> station.occurrence() && !station.finalized())) return "ABSENT";
+        // A ocorrência prevalece sobre um rascunho da mesma estação.
+        boolean started = stations.stream()
+            .anyMatch(station -> station.finalized() || station.started() && !station.occurrence());
+        return started ? "IN_PROGRESS" : "PENDING";
     }
 
     static CoordinatorDashboard buildCoordinatorDashboard(List<DashboardExamRow> exams,
