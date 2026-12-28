@@ -34,6 +34,7 @@ class ExamManagementSummaryTest {
     private static TransactionTemplate transactions;
     private static ExamManagement management;
     private static ExamResultsService resultsService;
+    private static ExamReportsService reports;
 
     private static final long TENANT_A = 1L;
     private static final long TENANT_B = 2L;
@@ -58,6 +59,7 @@ class ExamManagementSummaryTest {
         ObjectMapper json = new ObjectMapper();
         management = new ExamManagement(db, json);
         resultsService = new ExamResultsService(db, json);
+        reports = new ExamReportsService(db, resultsService, json);
     }
 
     @BeforeEach
@@ -345,6 +347,38 @@ class ExamManagementSummaryTest {
             () -> management.stationDetail(TENANT_B, exam, station.id())).getStatusCode());
         assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
             () -> management.stationDetail(TENANT_A, 0, station.id())).getStatusCode());
+    }
+
+    @Test
+    void latestStudentExamsIgnoresExamsInPreparationAndOtherInstitutions() {
+        long checklistId = publishChecklist(TENANT_A, "Checklist Clinico");
+        long done = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-1")).id();
+        long drafted = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Bruno", "MAT-2")).id();
+        long newcomer = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Carla", "MAT-3")).id();
+        long cohortId = createCohort(TENANT_A, "Turma A", List.of(done, drafted));
+
+        ExamManagement.ConfiguredExam exam = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova aplicada", List.of(cohortId)));
+        ExamManagement.Station first = management.addStation(TENANT_A, exam.id(),
+            new ExamManagement.StationInput("Estacao 1", checklistId, new BigDecimal("2"), List.of(1L)));
+        ExamManagement.Station second = management.addStation(TENANT_A, exam.id(),
+            new ExamManagement.StationInput("Estacao 2", checklistId, new BigDecimal("1"), List.of(1L)));
+        management.open(TENANT_A, exam.id(), ACTOR_A);
+        insertAssessment(TENANT_A, first.id(), done, 1L, checklistId, true, new BigDecimal("7.00"), 2);
+        insertAssessment(TENANT_A, second.id(), done, 1L, checklistId, true, new BigDecimal("10.00"), 3);
+        insertAssessment(TENANT_A, first.id(), drafted, 1L, checklistId, false, null, 2);
+
+        long nextCohort = createCohort(TENANT_A, "Turma B", List.of(done, newcomer));
+        ExamManagement.ConfiguredExam next = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova em preparacao", List.of(nextCohort)));
+        management.addStation(TENANT_A, next.id(),
+            new ExamManagement.StationInput("Estacao 1", checklistId, new BigDecimal("1"), List.of(1L)));
+
+        assertEquals(List.of(
+            new ExamReportsService.LatestStudentExam(done, exam.id(), "Prova aplicada", "OPEN", "COMPLETE", new BigDecimal("8.00")),
+            new ExamReportsService.LatestStudentExam(drafted, exam.id(), "Prova aplicada", "OPEN", "IN_PROGRESS", null)
+        ), reports.latestStudentExams(TENANT_A));
+        assertEquals(List.of(), reports.latestStudentExams(TENANT_B));
     }
 
     private void assertParityWithBuildResults(long tenant, ExamManagement.ConfiguredExam exam) {

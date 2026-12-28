@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ClipboardList, Users } from 'lucide-react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -89,6 +89,31 @@ it('abre o menu em gaveta em telas menores e fecha ao escolher uma seção', asy
   expect(drawer.queryByRole('button', { name: 'Recolher menu' })).not.toBeInTheDocument()
   await user.click(drawer.getByRole('button', { name: 'Turmas' }))
   expect(onSelect).toHaveBeenCalledWith('cohorts')
+  expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument()
+})
+
+it('devolve o foco ao botão do menu ao fechar a gaveta com Escape', async () => {
+  viewport(820)
+  const { user } = renderShell()
+  const trigger = screen.getByRole('button', { name: 'Abrir menu' })
+  await user.click(trigger)
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument()
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+it.each([1440, 820])('ignora Ctrl+B quando não há menu na tela (%i px)', async width => {
+  viewport(width)
+  const user = userEvent.setup()
+  const { rerender } = render(<AppShell><main>Avaliação</main></AppShell>)
+  await user.keyboard('{Control>}b{/Control}')
+  expect(document.cookie).not.toContain('sidebar_state')
+
+  rerender(
+    <AppShell>
+      <AppHeader menu={{ label: 'Área do avaliador', items: [], onSelect: vi.fn() }} />
+    </AppShell>,
+  )
   expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument()
 })
 

@@ -1519,7 +1519,7 @@ paths:
       - bearer: []
       responses:
         '200':
-          description: Uma entrada por estudante que já participou de alguma prova aberta
+          description: Uma entrada por estudante vinculado a alguma prova já aberta. Provas em preparação não entram.
           content:
             application/json:
               schema:
