@@ -71,6 +71,31 @@ async function captureCoverage(page: Page) {
   writeSnapshot('chromium', coverage)
 }
 
+test('consulta detalhes de uma estação antes e depois de abrir a prova', async ({ page, baseURL }) => {
+  const { examTitle, stationTitle } = await prepareExam(baseURL!)
+  await signIn(page, 'coordenador@example.test')
+  await page.getByRole('tab', { name: 'Provas' }).click()
+  await page.getByRole('button', { name: `${examTitle} — Em preparação — Abrir prova` }).click()
+  const stationDetails = page.getByRole('button', { name: `Ver detalhes de ${stationTitle}` })
+  await stationDetails.click()
+  const details = page.getByRole('dialog', { name: stationTitle })
+  await expect(details.getByText('Identificação segura', { exact: true })).toBeVisible()
+  await expect(details.getByText('Orientação de retorno', { exact: true })).toBeVisible()
+  await expect(details.getByText('1 estudante', { exact: true })).toBeVisible()
+  await details.getByRole('button', { name: 'Fechar' }).click()
+  await expect(stationDetails).toBeFocused()
+
+  await page.getByRole('button', { name: 'Abrir prova', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Encerrar prova' })).toBeVisible()
+  await page.getByRole('button', { name: 'Voltar para provas' }).click()
+  await page.getByRole('button', { name: `${examTitle} — Aberta — Acompanhar avaliações` }).click()
+  await expect(page.getByRole('button', { name: 'Adicionar estação' })).toHaveCount(0)
+  await expect(stationDetails).toBeVisible({ timeout: 3000 })
+  await stationDetails.click()
+  await expect(details.getByText('Identificação segura', { exact: true })).toBeVisible()
+  await expect(details.getByText('1 estudante', { exact: true })).toBeVisible()
+})
+
 test('abre a prova, retoma a avaliação offline e publica a nota confirmada', async ({ page, context, browser, baseURL }) => {
   const { examTitle, studentName, stationTitle } = await prepareExam(baseURL!)
   const coordination = await browser.newContext({ baseURL })

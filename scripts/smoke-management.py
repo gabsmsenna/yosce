@@ -113,6 +113,18 @@ def main():
         empty_cohort = None
         station, _ = coordinator.request(exam_path + "/stations", "POST", config)
         assert "cohortIds" not in station and station["studentCount"] == 1
+        detail_path = f"{exam_path}/stations/{station['id']}"
+        details, _ = coordinator.request(detail_path)
+        assert details["id"] == station["id"] and details["title"] == tag
+        assert details["weight"] == 1 and details["studentCount"] == 1
+        assert details["checklist"] == {
+            "id": published["publishedVersionId"], "title": tag, "version": 1, "criteria": checklist["criteria"],
+        }
+        assert [examiner["id"] for examiner in details["examiners"]] == config["examinerIds"]
+        coordinator.request(f"{exams_path}/1/stations/{station['id']}", expected=404)
+        evaluator.request(detail_path, expected=404)
+        visitor.request(detail_path, expected=404)
+        visitor.request(detail_path.replace("/institutions/1/", "/institutions/2/"), expected=404)
         coordinator.request(cohort_path, "DELETE", expected=409)
         station_path = f"/institutions/1/stations/{station['id']}"
         identification = {"code": student["code"]}
@@ -167,7 +179,7 @@ def main():
         """)
         for client in (coordinator, evaluator, visitor):
             client.session("logout", expected=204)
-    print("OK: coordenação, isolamento, cadastro e edição de estudantes, gestão de turmas, publicação imutável, abertura e aplicação da prova.")
+    print("OK: coordenação, isolamento, estudantes, turmas, publicação imutável, detalhes da estação, abertura e aplicação da prova.")
 
 
 if __name__ == "__main__":
