@@ -350,7 +350,7 @@ class ExamManagementSummaryTest {
     }
 
     @Test
-    void latestStudentExamsIgnoresExamsInPreparationAndOtherInstitutions() {
+    void latestStudentExamsUsesOnlyTheNewestAppliedExamOfTheInstitution() {
         long checklistId = publishChecklist(TENANT_A, "Checklist Clinico");
         long done = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-1")).id();
         long drafted = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Bruno", "MAT-2")).id();
@@ -368,6 +368,21 @@ class ExamManagementSummaryTest {
         insertAssessment(TENANT_A, second.id(), done, 1L, checklistId, true, new BigDecimal("10.00"), 3);
         insertAssessment(TENANT_A, first.id(), drafted, 1L, checklistId, false, null, 2);
 
+        assertEquals(List.of(
+            new ExamReportsService.LatestStudentExam(done, exam.id(), "Prova aplicada", "OPEN", "COMPLETE", new BigDecimal("8.00")),
+            new ExamReportsService.LatestStudentExam(drafted, exam.id(), "Prova aplicada", "OPEN", "IN_PROGRESS", null)
+        ), reports.latestStudentExams(TENANT_A));
+
+        // Uma prova anterior, já aplicada, não pode somar as próprias estações à mais recente.
+        ExamManagement.ConfiguredExam latest = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova seguinte", List.of(cohortId)));
+        ExamManagement.Station only = management.addStation(TENANT_A, latest.id(),
+            new ExamManagement.StationInput("Estacao unica", checklistId, new BigDecimal("1"), List.of(1L)));
+        management.open(TENANT_A, latest.id(), ACTOR_A);
+        assertEquals(List.of("PENDING", "PENDING"), reports.latestStudentExams(TENANT_A).stream()
+            .map(ExamReportsService.LatestStudentExam::progress).toList());
+        insertAssessment(TENANT_A, only.id(), done, 1L, checklistId, true, new BigDecimal("10.00"), 3);
+
         long nextCohort = createCohort(TENANT_A, "Turma B", List.of(done, newcomer));
         ExamManagement.ConfiguredExam next = management.createExam(
             TENANT_A, new ExamManagement.ExamInput("Prova em preparacao", List.of(nextCohort)));
@@ -375,8 +390,8 @@ class ExamManagementSummaryTest {
             new ExamManagement.StationInput("Estacao 1", checklistId, new BigDecimal("1"), List.of(1L)));
 
         assertEquals(List.of(
-            new ExamReportsService.LatestStudentExam(done, exam.id(), "Prova aplicada", "OPEN", "COMPLETE", new BigDecimal("8.00")),
-            new ExamReportsService.LatestStudentExam(drafted, exam.id(), "Prova aplicada", "OPEN", "IN_PROGRESS", null)
+            new ExamReportsService.LatestStudentExam(done, latest.id(), "Prova seguinte", "OPEN", "COMPLETE", new BigDecimal("10.00")),
+            new ExamReportsService.LatestStudentExam(drafted, latest.id(), "Prova seguinte", "OPEN", "PENDING", null)
         ), reports.latestStudentExams(TENANT_A));
         assertEquals(List.of(), reports.latestStudentExams(TENANT_B));
     }

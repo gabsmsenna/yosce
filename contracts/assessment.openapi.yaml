@@ -1941,7 +1941,7 @@ components:
         studentId: { type: integer }
         examId: { type: integer }
         examTitle: { type: string }
-        examStatus: { type: string, enum: [PREPARATION, OPEN, CLOSED, PUBLISHED] }
+        examStatus: { type: string, enum: [OPEN, CLOSED, PUBLISHED] }
         progress: { type: string, enum: [PENDING, IN_PROGRESS, COMPLETE, ABSENT] }
         finalScore: { type: number, nullable: true, description: Informada somente quando progress é COMPLETE }
     StudentHistoryView:
