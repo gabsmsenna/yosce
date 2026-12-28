@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { AssessmentWorkspace, EvaluationReview, evaluationSummary } from './AssessmentWorkspace'
@@ -48,7 +48,7 @@ describe('avaliação de estação', () => {
     render(<AssessmentWorkspace
       assessment={view} summary={evaluationSummary(view)}
       busy={false} locked={false} connected={false} finalized={false} closed={false} saving={false}
-      pendingPositions={new Set([1])} saveStatus="Rascunho salvo neste dispositivo"
+      saveStatus="Rascunho salvo neste dispositivo"
       backLabel="Voltar às estações" leaveBlocked={false} switchBlocked
       onBack={vi.fn()} onSelectStudent={vi.fn()} onAnswer={onAnswer} onConfirm={onConfirm}
       canFinalize={false} finalizationHint="Reconecte para finalizar."
@@ -56,7 +56,6 @@ describe('avaliação de estação', () => {
 
     const firstCriterion = screen.getByRole('group', { name: '1. Identificação' })
     expect(within(firstCriterion).getByRole('radio', { name: /^Parcial/ })).toBeChecked()
-    expect(within(firstCriterion).getByText('Salvo neste dispositivo')).toBeVisible()
     expect(screen.getByRole('status')).toHaveTextContent('Rascunho salvo neste dispositivo')
     const finish = screen.getByRole('button', { name: 'Finalizar avaliação' })
     expect(finish).toBeDisabled()
@@ -95,7 +94,7 @@ describe('avaliação de estação', () => {
       assessment={draft} summary={evaluationSummary(draft)}
       busy={false} locked={false} connected connectionState="server-unavailable" onRetryConnection={onRetryConnection}
       finalized={false} closed={false} saving={false}
-      pendingPositions={new Set()} saveStatus="Salvamento sem confirmação"
+      saveStatus="Salvamento sem confirmação"
       backLabel="Voltar às estações" leaveBlocked switchBlocked
       onBack={vi.fn()} onSelectStudent={vi.fn()} onAnswer={vi.fn()} onConfirm={vi.fn()}
       canFinalize={false} finalizationHint="Recarregue para conferir as respostas."
@@ -115,8 +114,6 @@ describe('avaliação de estação', () => {
       finalized: false,
       closed: false,
       saving: false,
-      pendingPositions: new Set<number>(),
-      saveStatus: 'Rascunho salvo no servidor',
       backLabel: 'Voltar às estações',
       leaveBlocked: false,
       switchBlocked: false,
@@ -150,6 +147,36 @@ describe('avaliação de estação', () => {
     expect(screen.getByText('0,0')).toHaveTextContent('0,0 / 10')
   })
 
+  it('mantém o rodapé estável em envios rápidos e evita piscar nos envios demorados', () => {
+    vi.useFakeTimers()
+    try {
+      const props = {
+        assessment: draft, summary: evaluationSummary(draft),
+        busy: false, locked: false, connected: true, finalized: false, closed: false, saving: true,
+        backLabel: 'Voltar às estações', leaveBlocked: true, switchBlocked: true, canFinalize: false,
+        onBack: vi.fn(), onSelectStudent: vi.fn(), onAnswer: vi.fn(), onConfirm: vi.fn(),
+      }
+      const { rerender } = render(<AssessmentWorkspace {...props} awaitingAnswerConfirmation />)
+      const status = screen.getByRole('status')
+      act(() => vi.advanceTimersByTime(500))
+      expect(status).toHaveTextContent('Salvamento automático')
+      rerender(<AssessmentWorkspace {...props} />)
+      act(() => vi.advanceTimersByTime(600))
+      expect(status).toHaveTextContent('Salvamento automático')
+
+      rerender(<AssessmentWorkspace {...props} awaitingAnswerConfirmation />)
+      act(() => vi.advanceTimersByTime(600))
+      expect(status).toHaveTextContent('Salvando respostas…')
+      rerender(<AssessmentWorkspace {...props} />)
+      act(() => vi.advanceTimersByTime(399))
+      expect(status).toHaveTextContent('Salvando respostas…')
+      act(() => vi.advanceTimersByTime(1))
+      expect(status).toHaveTextContent('Salvamento automático')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('diferencia visualmente o modo somente leitura em avaliação finalizada com banner de consulta', () => {
     const finalizedView: Assessment = {
       ...draft,
@@ -167,7 +194,6 @@ describe('avaliação de estação', () => {
         finalized
         closed={false}
         saving={false}
-        pendingPositions={new Set()}
         saveStatus="Finalização confirmada pelo servidor"
         backLabel="Voltar às estações"
         leaveBlocked={false}

@@ -107,16 +107,40 @@ test('abre a prova, retoma a avaliação offline e publica a nota confirmada', a
     await coordinator.getByRole('button', { name: 'Abrir prova' }).click()
     await expect(coordinator.getByRole('button', { name: 'Encerrar prova' })).toBeVisible()
 
+    await page.setViewportSize({ width: 390, height: 844 })
     await openAssessment(page, stationTitle, studentName)
     const identification = page.getByRole('group', { name: '1. Identificação segura' })
     const guidance = page.getByRole('group', { name: '2. Orientação de retorno' })
     const firstAnswer = identification.getByRole('radio', { name: /^Realizou/ })
     const secondAnswer = guidance.getByRole('radio', { name: /^Não realizou/ })
     const finish = page.getByRole('button', { name: 'Finalizar avaliação' })
+    const back = page.getByRole('button', { name: 'Voltar às estações' })
     await expect(finish).toBeDisabled()
-    await identification.getByText('Realizou', { exact: true }).click()
-    await expect(page.getByText('1 de 2 critérios respondidos')).toBeVisible()
-    await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo no servidor' })).toBeVisible()
+    await expect(back).toBeEnabled()
+    const criterionTop = await identification.evaluate(element => element.getBoundingClientRect().top)
+    const draftEndpoint = '**/draft-operations/*'
+    let confirmSave!: () => void
+    const confirmation = new Promise<void>(resolve => { confirmSave = resolve })
+    await page.route(draftEndpoint, async route => {
+      await confirmation
+      await route.continue()
+    }, { times: 1 })
+    try {
+      await identification.getByText('Realizou', { exact: true }).click()
+      await expect(page.getByText('1 de 2 critérios respondidos')).toBeVisible()
+      await expect(firstAnswer).toBeChecked()
+      await expect(page.getByRole('button', { name: 'Tentar sincronizar' })).toHaveCount(0)
+      await expect(identification.getByText('Salvo neste dispositivo')).toHaveCount(0)
+      const saveStatus = page.locator('footer').getByRole('status')
+      await expect(saveStatus).toHaveText('Salvando respostas…')
+      await expect(saveStatus.locator('svg')).toHaveCount(0)
+      expect(await identification.evaluate(element => element.getBoundingClientRect().top)).toBe(criterionTop)
+      await expect(back).toBeDisabled()
+    } finally {
+      confirmSave()
+    }
+    await expect(back).toBeEnabled()
+    await expect(page.locator('footer').getByRole('status')).toHaveText('Salvamento automático')
     await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
 
     await context.setOffline(true)
@@ -131,7 +155,6 @@ test('abre a prova, retoma a avaliação offline e publica a nota confirmada', a
     await expect(finish).toBeDisabled()
 
     await context.setOffline(false)
-    await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo no servidor' })).toBeVisible()
     await expect(finish).toBeEnabled()
     await page.getByRole('textbox', { name: 'Observação adicional' }).fill('Orientação de retorno pendente.')
     await finish.click()
@@ -182,7 +205,7 @@ test('preserva o rascunho em conflito até confirmar a versão do servidor', asy
 
     await otherCriterion.getByText('Realizou', { exact: true }).click()
     await expect(otherCriterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
-    await expect(otherPage.getByText('Rascunho salvo no servidor')).toBeVisible()
+    await expect(otherPage.getByRole('button', { name: 'Voltar às estações' })).toBeEnabled()
     await context.setOffline(false)
 
     const discard = page.getByRole('button', { name: 'Descartar alterações locais' })
@@ -199,7 +222,7 @@ test('preserva o rascunho em conflito até confirmar a versão do servidor', asy
     await discard.click()
     await page.getByRole('button', { name: 'Descartar e carregar versão do servidor' }).click()
     await expect(serverChoice).toBeChecked()
-    await expect(page.getByText('Rascunho salvo no servidor')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Voltar às estações' })).toBeEnabled()
     await expect(discard).toHaveCount(0)
     await captureCoverage(page)
     await captureCoverage(otherPage)
@@ -227,7 +250,7 @@ test('reenvia uma resposta após indisponibilidade e só troca de estudante apó
 
   await page.unroute(draftEndpoint)
   await page.getByRole('button', { name: 'Tentar sincronizar' }).click()
-  await expect(page.getByText('Rascunho salvo no servidor')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Voltar às estações' })).toBeEnabled()
   const switchStudent = page.getByRole('button', { name: /Selecionar estudante\. Atual/ })
   const notes = page.getByRole('textbox', { name: 'Observação adicional' })
   await notes.fill('Revisar identificação no próximo atendimento.')
@@ -268,7 +291,7 @@ test('bloqueia a edição ao expirar o acesso offline e recupera a resposta ao r
   await expect(criterion).toHaveCount(0)
 
   await context.setOffline(false)
-  await expect(page.getByText('Rascunho salvo no servidor')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Voltar às estações' })).toBeEnabled()
   await expect(criterion.getByRole('radio', { name: /^Realizou/ })).toBeChecked()
   await captureCoverage(page)
   await page.reload()

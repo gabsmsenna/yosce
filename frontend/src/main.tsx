@@ -55,6 +55,7 @@ type FinalizedAssessment = {
   finalizedAt: string
 }
 const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+const savingAnswer = 'Salvando resposta…'
 
 function subscribeToConnection(onChange: () => void) {
   window.addEventListener('online', onChange)
@@ -631,7 +632,7 @@ function AssessmentApp({
   function save(position: number, optionId: number) {
     if (!assessment || pending || expired || conflict) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
-    void run(prepared ? 'Salvando no dispositivo…' : 'Salvando resposta…', async () => {
+    void run(connected ? savingAnswer : 'Salvando no dispositivo…', async () => {
       if (prepared) {
         setSaveFailed(false)
         const data = await enqueue(prepared.lease, position, optionId)
@@ -720,6 +721,9 @@ function AssessmentApp({
   const finalized = Boolean(assessment?.finalizedAt)
   const closed = assessment?.station.status !== 'OPEN'
   const busy = Boolean(pending)
+  const showLocalDraftWarning = !connected || conflict || expired || Boolean(syncError) || (apiUnavailable && remaining > 0)
+  const awaitingAnswerConfirmation = pending === savingAnswer ||
+    (!showLocalDraftWarning && (syncing || remaining > 0))
   const filter = searchable(studentFilter.trim())
   const filteredStudents = eligible?.filter(
     student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
@@ -1056,12 +1060,12 @@ function AssessmentApp({
             finalized={finalized}
             closed={closed}
             saving={busy || syncing}
-            saveStatus={pending || (finalized ? 'Finalização confirmada pelo servidor' :
+            awaitingAnswerConfirmation={awaitingAnswerConfirmation}
+            saveStatus={(pending === savingAnswer ? '' : pending) || (finalized ? 'Finalização confirmada pelo servidor' :
               conflict ? 'Conflito de sincronização' : expired ? 'Acesso offline expirado' :
-                syncing ? 'Sincronizando respostas…' : saveFailed ? 'Salvamento sem confirmação' :
-                  remaining ? 'Rascunho salvo neste dispositivo' :
-                    !connected ? 'Sem conexão' : 'Rascunho salvo no servidor')}
-            pendingPositions={new Set(prepared?.data.queue.map(change => change.position))}
+                saveFailed ? 'Salvamento sem confirmação' :
+                  showLocalDraftWarning && remaining ? 'Rascunho salvo neste dispositivo' :
+                    !connected ? 'Sem conexão' : closed ? 'Rascunho disponível para consulta' : undefined)}
             backLabel={section === 'reports' ? 'Voltar a notas e relatórios' : 'Voltar às estações'}
             leaveBlocked={leaveBlocked}
             switchBlocked={leaveBlocked || !connected}
@@ -1072,7 +1076,7 @@ function AssessmentApp({
             canFinalize={!blockedFinalization && count === total && summary.score !== null}
             finalizationHint={saveFailed ? 'Recarregue para conferir as respostas.' :
               !connected ? 'Reconecte para finalizar.' :
-                blockedFinalization ? 'Aguarde a confirmação das respostas.' :
+                blockedFinalization && showLocalDraftWarning ? 'Aguarde a confirmação das respostas.' :
                   count < total ? 'Responda aos critérios pendentes.' :
                     summary.score === null ? 'O checklist precisa ter uma pontuação máxima positiva.' : undefined}
             notesEditor={scope && (!finalized && !closed ? (
@@ -1118,23 +1122,8 @@ function AssessmentApp({
       </CardContent>
     </Card>
   ) : null)}
-          >
-            {error && !confirming && !pickerOpen && (
-              <Alert variant="destructive" role="alert">
-                <AlertCircle /><AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-            {saveFailed && !notesDirty && (
-              <Button variant="outline" onClick={() => location.reload()}>
-                <RefreshCw /> Recarregar avaliação
-              </Button>
-            )}
-            {storageError && <Alert variant="warning" role="status">
-              <AlertCircle /><AlertDescription>{storageError}</AlertDescription>
-            </Alert>}
-
-            {prepared && !finalized && (remaining > 0 || !connected || conflict || expired || syncError) && (
-              <Alert variant={conflict ? 'destructive' : 'warning'} role="status">
+            syncWarning={prepared && !finalized && showLocalDraftWarning && (
+              <Alert variant={conflict ? 'destructive' : 'warning'} role={conflict || syncError ? 'alert' : 'status'}>
                 <AlertCircle />
                 <AlertDescription className="space-y-3">
                   <p>{syncError || (remaining > 0
@@ -1159,7 +1148,20 @@ function AssessmentApp({
                 </AlertDescription>
               </Alert>
             )}
-
+          >
+            {error && !confirming && !pickerOpen && (
+              <Alert variant="destructive" role="alert">
+                <AlertCircle /><AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            {saveFailed && !notesDirty && (
+              <Button variant="outline" onClick={() => location.reload()}>
+                <RefreshCw /> Recarregar avaliação
+              </Button>
+            )}
+            {storageError && <Alert variant="warning" role="status">
+              <AlertCircle /><AlertDescription>{storageError}</AlertDescription>
+            </Alert>}
             {closed && !finalized && (
               <Alert variant="warning" role="status">
                 <Lock />

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronDown, CircleCheck, CircleX, ClipboardCheck, Contrast, Loader2, Lock } from 'lucide-react'
 import type { Assessment, DashboardStudent } from './api'
 import { ConnectionStatus, resolveConnectionState, type ConnectionState } from './components/ConnectionStatus'
@@ -48,8 +48,8 @@ export function evaluationSummary({ criteria, answers }: Assessment) {
 
 export function AssessmentWorkspace({
   assessment, summary, busy, locked, connected, connectionState, onRetryConnection, finalized, closed, saving,
-  pendingPositions, saveStatus, backLabel, leaveBlocked, switchBlocked,
-  onBack, onSelectStudent, onAnswer, onConfirm, canFinalize, finalizationHint, children, notesEditor,
+  awaitingAnswerConfirmation = false, saveStatus, backLabel, leaveBlocked, switchBlocked,
+  onBack, onSelectStudent, onAnswer, onConfirm, canFinalize, finalizationHint, children, notesEditor, syncWarning,
 }: {
   assessment: Assessment
   summary: ReturnType<typeof evaluationSummary>
@@ -61,8 +61,8 @@ export function AssessmentWorkspace({
   finalized: boolean
   closed: boolean
   saving: boolean
-  pendingPositions: Set<number>
-  saveStatus: string
+  awaitingAnswerConfirmation?: boolean
+  saveStatus?: string
   backLabel: string
   leaveBlocked: boolean
   switchBlocked: boolean
@@ -75,7 +75,24 @@ export function AssessmentWorkspace({
   finalizationHint?: string
   children?: ReactNode
   notesEditor?: ReactNode
+  syncWarning?: ReactNode
 }) {
+  const [showSaving, setShowSaving] = useState(false)
+  const savingShownAt = useRef(0)
+  useEffect(() => {
+    if (saveStatus) {
+      setShowSaving(false)
+      return
+    }
+    if (awaitingAnswerConfirmation === showSaving) return
+    const delay = awaitingAnswerConfirmation ? 600 : Math.max(0, 400 - (performance.now() - savingShownAt.current))
+    const timer = window.setTimeout(() => {
+      if (awaitingAnswerConfirmation) savingShownAt.current = performance.now()
+      setShowSaving(awaitingAnswerConfirmation)
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [awaitingAnswerConfirmation, saveStatus, showSaving])
+
   const { answered, score } = summary
   const total = assessment.criteria.length
   const readOnly = finalized || closed
@@ -152,9 +169,6 @@ export function AssessmentWorkspace({
                   </span>
                   <p aria-hidden className="min-w-0 text-sm leading-snug font-semibold wrap-anywhere sm:text-base">{criterion.label}</p>
                   <Badge variant="secondary" aria-label={`Máximo de ${number.format(maximum)} ${maximum === 1 ? 'ponto' : 'pontos'}`} className="px-2">{formatPoints(maximum, number)}</Badge>
-                  {pendingPositions.has(criterion.position) && (
-                    <span className="col-start-2 text-xs font-medium text-amber-800">Salvo neste dispositivo</span>
-                  )}
                 </div>
 
                 <div className="grid gap-2 sm:grid-cols-3">
@@ -189,13 +203,13 @@ export function AssessmentWorkspace({
       </main>
 
       <footer className="shrink-0 border-t bg-card pb-[env(safe-area-inset-bottom)]">
+        {syncWarning && <div className="mx-auto max-w-5xl px-4 pt-2 sm:px-6">{syncWarning}</div>}
         <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-6 sm:px-6">
           <div className="min-w-0 space-y-1.5">
             <p className="text-xs font-semibold sm:text-sm">{answered} de {total} critérios respondidos</p>
             <Progress value={total ? (answered / total) * 100 : 0} aria-label="Critérios respondidos" className="h-1.5 max-w-64 [&>div]:bg-station-action" />
-            <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground sm:text-sm">
-              {saving && <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin" />}
-              {saveStatus}
+            <p role="status" className="min-h-5 text-xs leading-5 text-muted-foreground sm:text-sm">
+              {saveStatus ?? (showSaving ? 'Salvando respostas…' : 'Salvamento automático')}
             </p>
           </div>
           <div className="border-l pl-3 sm:pl-5">
