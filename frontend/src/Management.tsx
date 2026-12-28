@@ -483,7 +483,25 @@ export default function Management({
                       current =>
                         current && {
                           ...current,
-                          exams: [exam, ...current.exams.filter(item => item.id !== exam.id)],
+                          exams: current.exams.some(item => item.id === exam.id)
+                            ? current.exams.map(item => (item.id === exam.id ? exam : item))
+                            : [exam, ...current.exams],
+                          stations:
+                            exam.status === 'PREPARATION'
+                              ? current.stations.map(item =>
+                                  item.examId === exam.id ? { ...item, studentCount: exam.studentCount } : item,
+                                )
+                              : current.stations,
+                        },
+                    )
+                  }
+                  removeExam={removedId =>
+                    setData(
+                      current =>
+                        current && {
+                          ...current,
+                          exams: current.exams.filter(item => item.id !== removedId),
+                          stations: current.stations.filter(item => item.examId !== removedId),
                         },
                     )
                   }
@@ -1778,6 +1796,7 @@ function Exams({
   perform,
   onSessionEnded,
   updateExam,
+  removeExam,
   addStation,
 }: Actions & {
   tenant: number
@@ -1789,11 +1808,14 @@ function Exams({
   error: string
   onSessionEnded: (message: string) => void
   updateExam: (exam: Exam) => void
+  removeExam: (examId: number) => void
   addStation: (station: Station) => void
 }) {
   const [filter, setFilter] = useState<ExamStatusFilter>('ALL')
   const [query, setQuery] = useState('')
   const [newExamOpen, setNewExamOpen] = useState(false)
+  const [editExamOpen, setEditExamOpen] = useState(false)
+  const [confirmDeleteExam, setConfirmDeleteExam] = useState(false)
   const [stationTitle, setStationTitle] = useState('')
   const [version, setVersion] = useState('')
   const [weight, setWeight] = useState('1')
@@ -1822,6 +1844,37 @@ function Exams({
     return Boolean(createdExam)
   }
 
+  async function editExam(input: { title: string; cohortIds: number[] }) {
+    if (!exam) return false
+    let updatedExam: Exam | undefined
+    await perform(
+      () => save<Exam>(`/exams/${exam.id}`, 'PUT', input),
+      updated => {
+        updatedExam = updated
+        updateExam(updated)
+      },
+      'Prova atualizada.',
+    )
+    return Boolean(updatedExam)
+  }
+
+  function deleteExam() {
+    if (!exam) return
+    const deletedId = exam.id
+    void perform(
+      () => save<void>(`/exams/${deletedId}`, 'DELETE'),
+      () => {
+        setConfirmDeleteExam(false)
+        setEditExamOpen(false)
+        removeExam(deletedId)
+        onSelectExamId(undefined)
+        resetStationForm()
+        window.scrollTo(0, 0)
+      },
+      'Prova excluída.',
+    )
+  }
+
   function resetStationForm() {
     setStationTitle('')
     setVersion('')
@@ -1831,12 +1884,16 @@ function Exams({
 
   function selectExam(id: number) {
     onSelectExamId(id)
+    setEditExamOpen(false)
+    setConfirmDeleteExam(false)
     resetStationForm()
     window.scrollTo(0, 0)
   }
 
   function backToExams() {
     onSelectExamId(undefined)
+    setEditExamOpen(false)
+    setConfirmDeleteExam(false)
     resetStationForm()
     window.scrollTo(0, 0)
     onRefresh()
@@ -1897,20 +1954,43 @@ function Exams({
                   </Badge>
                 </div>
               </div>
-              {exam.status === 'PREPARATION' && stations.length > 0 && (
-                <Button
-                  disabled={pending}
-                  onClick={() =>
-                    void perform(
-                      () => save<Exam>(`/exams/${exam.id}/opening`, 'PUT'),
-                      updateExam,
-                      'Prova aberta para os avaliadores atribuídos.',
-                    )
-                  }
-                >
-                  <Play />
-                  Abrir prova
-                </Button>
+              {exam.status === 'PREPARATION' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => setEditExamOpen(true)}
+                  >
+                    <Pencil className="size-4" />
+                    Editar prova
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={pending}
+                    className="text-destructive hover:bg-red-50 hover:text-destructive"
+                    onClick={() => setConfirmDeleteExam(true)}
+                  >
+                    <Trash2 className="size-4" />
+                    Excluir prova
+                  </Button>
+                  {stations.length > 0 && (
+                    <Button
+                      disabled={pending}
+                      onClick={() =>
+                        void perform(
+                          () => save<Exam>(`/exams/${exam.id}/opening`, 'PUT'),
+                          updateExam,
+                          'Prova aberta para os avaliadores atribuídos.',
+                        )
+                      }
+                    >
+                      <Play />
+                      Abrir prova
+                    </Button>
+                  )}
+                </div>
               )}
             </CardHeader>
 
@@ -2020,6 +2100,62 @@ function Exams({
               )}
             </CardContent>
           </Card>
+
+          {exam.status === 'PREPARATION' && (
+            <>
+              <NewExamDialog
+                open={editExamOpen}
+                onOpenChange={setEditExamOpen}
+                exam={exam}
+                cohorts={cohorts}
+                pending={pending}
+                error={error}
+                onCreate={editExam}
+              />
+              <Dialog
+                open={confirmDeleteExam}
+                onOpenChange={open => {
+                  if (!pending) setConfirmDeleteExam(open)
+                }}
+              >
+                <DialogContent className="max-w-md" disableClose={pending}>
+                  <DialogHeader>
+                    <DialogTitle>Excluir prova</DialogTitle>
+                    <DialogDescription>
+                      Excluir a prova <strong className="text-foreground">{exam.title}</strong>?{' '}
+                      {stations.length > 0
+                        ? `${pluralize(stations.length, 'A estação configurada', 'As estações configuradas')} e os vínculos desta prova em preparação também serão removidos. Esta ação não pode ser desfeita.`
+                        : 'Esta ação remove a prova em preparação e não pode ser desfeita.'}
+                    </DialogDescription>
+                  </DialogHeader>
+                  {error && (
+                    <Alert variant="destructive" role="alert">
+                      <AlertCircle />
+                      <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                  )}
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() => setConfirmDeleteExam(false)}
+                    >
+                      Cancelar
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={pending}
+                      onClick={deleteExam}
+                    >
+                      Excluir prova
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            </>
+          )}
 
           {exam.status !== 'PREPARATION' && (
             <ExamResults

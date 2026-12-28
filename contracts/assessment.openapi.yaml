@@ -963,6 +963,75 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ExamInput'
+  /institutions/{tenant}/management/exams/{id}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    put:
+      summary: Editar título e turmas elegíveis de uma prova em preparação
+      description: Disponível para coordenadores com vínculo ativo na instituição enquanto a prova estiver em preparação. Sincroniza os estudantes elegíveis das estações já configuradas.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Operação confirmada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfiguredExam'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou prova indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Configuração inválida
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamInput'
+    delete:
+      summary: Excluir prova em preparação
+      description: Remove uma prova em preparação junto com suas estações e vínculos de turma. Disponível para coordenadores com vínculo ativo na instituição.
+      security:
+      - bearer: []
+      responses:
+        '204':
+          description: Prova excluída
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou prova indisponível
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Operação incompatível com o estado atual
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /institutions/{tenant}/management/exams/{id}/stations:
     parameters:
     - $ref: '#/components/parameters/Tenant'

@@ -198,9 +198,57 @@ class ExamManagement {
         return new Draft(id, draft.title(), draft.criteria(), version);
     }
 
+    private record ValidatedExamInput(String title, List<Long> cohorts) {}
+
     ConfiguredExam createExam(long tenant, ExamInput input) {
-        String title = text(input.title(), 150, "Informe o título da prova.");
-        List<Long> cohorts = ids(input.cohortIds(), "Selecione pelo menos uma turma válida.");
+        ValidatedExamInput validated = validateExamInput(tenant, input);
+        long examId = db.sql("insert into exam (tenant_id, title, status) values (?, ?, 'PREPARATION') returning id")
+            .params(tenant, validated.title()).query(Long.class).single();
+        db.sql("""
+            insert into exam_cohort (tenant_id, exam_id, cohort_id)
+            select tenant_id, :exam, id from cohort where tenant_id = :tenant and id in (:ids)
+            """).param("tenant", tenant).param("exam", examId).param("ids", validated.cohorts()).update();
+        return configuredExam(tenant, examId);
+    }
+
+    ConfiguredExam updateExam(long tenant, long id, ExamInput input) {
+        requirePreparation(examForUpdate(tenant, id));
+        ValidatedExamInput validated = validateExamInput(tenant, input);
+        db.sql("update exam set title = ? where tenant_id = ? and id = ?")
+            .params(validated.title(), tenant, id).update();
+        db.sql("delete from exam_cohort where tenant_id = ? and exam_id = ?")
+            .params(tenant, id).update();
+        db.sql("""
+            insert into exam_cohort (tenant_id, exam_id, cohort_id)
+            select tenant_id, :exam, id from cohort where tenant_id = :tenant and id in (:ids)
+            """).param("tenant", tenant).param("exam", id).param("ids", validated.cohorts()).update();
+        syncPreparationStationStudents(tenant, id);
+        return configuredExam(tenant, id);
+    }
+
+    void deleteExam(long tenant, long id) {
+        requirePreparation(examForUpdate(tenant, id));
+        db.sql("""
+            delete from station_student ss using station s
+            where (ss.tenant_id, ss.station_id) = (s.tenant_id, s.id)
+              and s.tenant_id = ? and s.exam_id = ?
+            """).params(tenant, id).update();
+        db.sql("""
+            delete from station_examiner se using station s
+            where (se.tenant_id, se.station_id) = (s.tenant_id, s.id)
+              and s.tenant_id = ? and s.exam_id = ?
+            """).params(tenant, id).update();
+        db.sql("delete from station where tenant_id = ? and exam_id = ?")
+            .params(tenant, id).update();
+        db.sql("delete from exam_cohort where tenant_id = ? and exam_id = ?")
+            .params(tenant, id).update();
+        db.sql("delete from exam where tenant_id = ? and id = ?")
+            .params(tenant, id).update();
+    }
+
+    private ValidatedExamInput validateExamInput(long tenant, ExamInput input) {
+        String title = text(input == null ? null : input.title(), 150, "Informe o título da prova.");
+        List<Long> cohorts = ids(input == null ? null : input.cohortIds(), "Selecione pelo menos uma turma válida.");
         List<Long> available = db.sql("""
             select id from cohort where tenant_id = :tenant and id in (:ids) order by id for no key update
             """).param("tenant", tenant).param("ids", cohorts).query(Long.class).list();
@@ -211,14 +259,27 @@ class ExamManagement {
                     where (cs.tenant_id, cs.cohort_id) = (c.tenant_id, c.id)))
             """).param("tenant", tenant).param("ids", cohorts).query(Boolean.class).single();
         if (hasEmptyCohort) throw invalid("Cada turma selecionada precisa ter pelo menos um estudante.");
+        return new ValidatedExamInput(title, cohorts);
+    }
 
-        long examId = db.sql("insert into exam (tenant_id, title, status) values (?, ?, 'PREPARATION') returning id")
-            .params(tenant, title).query(Long.class).single();
+    private void syncPreparationStationStudents(long tenant, long examId) {
         db.sql("""
-            insert into exam_cohort (tenant_id, exam_id, cohort_id)
-            select tenant_id, :exam, id from cohort where tenant_id = :tenant and id in (:ids)
-            """).param("tenant", tenant).param("exam", examId).param("ids", cohorts).update();
-        return configuredExam(tenant, examId);
+            with target_stations as (
+                select tenant_id, id, exam_id from station where tenant_id = :tenant and exam_id = :exam
+            ), eligible as (
+                select distinct s.id as station_id, cs.student_id from target_stations s
+                join exam_cohort ec on (ec.tenant_id, ec.exam_id) = (s.tenant_id, s.exam_id)
+                join cohort_student cs on (cs.tenant_id, cs.cohort_id) = (ec.tenant_id, ec.cohort_id)
+            ), added as (
+                insert into station_student (tenant_id, station_id, student_id)
+                select :tenant, station_id, student_id from eligible on conflict do nothing
+            )
+            delete from station_student ss using target_stations s
+            where (ss.tenant_id, ss.station_id) = (s.tenant_id, s.id)
+              and not exists (
+                  select 1 from eligible where (station_id, student_id) = (ss.station_id, ss.student_id)
+              )
+            """).param("tenant", tenant).param("exam", examId).update();
     }
 
     StationDetail stationDetail(long tenant, long examId, long stationId) {
