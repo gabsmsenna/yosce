@@ -139,6 +139,41 @@ function formatPoints(value: number) {
   return `${scoreFormat.format(value)} ${value === 1 ? 'pt' : 'pts'}`
 }
 
+const listFormat = new Intl.ListFormat('pt-BR', { type: 'conjunction' })
+
+function toCents(points: number | '') {
+  return typeof points === 'number' && Number.isFinite(points) ? Math.round(points * 100) : null
+}
+
+export type DuplicatePointIssue = { criterion: number; options: number[]; message: string }
+
+export function duplicatePointIssues(criteria: ChecklistCriterion[]): DuplicatePointIssue[] {
+  return criteria.flatMap((criterion, index) => {
+    const optionsByCents = new Map<number, number[]>()
+    criterion.options.forEach((option, number) => {
+      const cents = toCents(option.points)
+      if (cents !== null) optionsByCents.set(cents, [...(optionsByCents.get(cents) ?? []), number])
+    })
+    const repeated = [...optionsByCents].filter(([, options]) => options.length > 1)
+    if (repeated.length === 0) return []
+    const values = repeated.map(
+      ([cents]) => `${scoreFormat.format(cents / 100)} ${cents === 100 ? 'ponto' : 'pontos'}`,
+    )
+    return {
+      criterion: index,
+      options: repeated.flatMap(([, options]) => options).sort((a, b) => a - b),
+      message: `O critério ${index + 1} tem mais de uma opção com ${listFormat.format(values)}.`,
+    }
+  })
+}
+
+function nextUnusedPoints(options: ChecklistOption[]): number {
+  const used = new Set(options.map(option => toCents(option.points)))
+  let points = 0
+  while (used.has(points * 100)) points += 1
+  return points
+}
+
 function normalizeSearch(value: string) {
   return value
     .normalize('NFD')
@@ -182,6 +217,7 @@ export function ChecklistEditor({
   const draft = drafts.find(item => item.id === draftId)
   const isPublished = Boolean(draft?.publishedVersionId)
   const totalMaxPoints = checklistMaxPoints(criteria)
+  const pointIssues = useMemo(() => (isPublished ? [] : duplicatePointIssues(criteria)), [criteria, isPublished])
 
   const allItems = useMemo<ChecklistListItem[]>(() => {
     const draftByVersionId = new Map<number, ChecklistDraft>()
@@ -325,6 +361,7 @@ export function ChecklistEditor({
   function submitDraft(event: FormEvent) {
     event.preventDefault()
     setValidationError('')
+    if (rejectDuplicatePoints()) return
     const path = draftId ? '/checklists/' + draftId : '/checklists'
     const payload = { title, criteria: toPayloadCriteria(criteria) }
     void perform(
@@ -339,12 +376,23 @@ export function ChecklistEditor({
           'Quando concluir a edição, clique em "Publicar checklist" para liberá-lo para uso nas estações de prova.',
         duration: 6000,
       },
+      setValidationError,
     )
   }
 
   function failValidation(message: string) {
     setValidationError(message)
     toast.error(message)
+  }
+
+  function rejectDuplicatePoints() {
+    if (pointIssues.length === 0) return false
+    const [{ criterion, options, message }] = pointIssues
+    failValidation(message)
+    const target = document.getElementById(`opt-pts-${criteria[criterion].uid}-${options[0]}`)
+    target?.focus()
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    return true
   }
 
   function requestPublish() {
@@ -367,6 +415,7 @@ export function ChecklistEditor({
       )
       return
     }
+    if (rejectDuplicatePoints()) return
     if (totalMaxPoints <= 0) {
       failValidation('A pontuação máxima do checklist deve ser maior que zero para publicação.')
       return
@@ -402,6 +451,7 @@ export function ChecklistEditor({
         description: 'A versão imutável já está disponível para vinculação nas estações de prova.',
         duration: 5000,
       },
+      setValidationError,
     )
   }
 
@@ -754,6 +804,8 @@ export function ChecklistEditor({
                     {criteria.map((criterion, index) => {
                       const maxPts = criterionMaxPoints(criterion)
                       const hasFewOptions = criterion.options.length < 2
+                      const pointIssue = pointIssues.find(issue => issue.criterion === index)
+                      const pointIssueId = `opt-pts-error-${criterion.uid}`
 
                       return (
                         <fieldset
@@ -887,6 +939,9 @@ export function ChecklistEditor({
                                       max="999999.99"
                                       step="0.01"
                                       value={option.points}
+                                      aria-invalid={pointIssue?.options.includes(number) || undefined}
+                                      aria-describedby={pointIssue?.options.includes(number) ? pointIssueId : undefined}
+                                      className="aria-invalid:border-destructive aria-invalid:focus-visible:border-destructive aria-invalid:focus-visible:outline-destructive"
                                       onChange={e =>
                                         setCriterion(index, {
                                           ...criterion,
@@ -922,6 +977,13 @@ export function ChecklistEditor({
                                   )}
                                 </div>
                               ))}
+                              <div aria-live="polite">
+                                {pointIssue && (
+                                  <p id={pointIssueId} className="text-sm text-destructive">
+                                    {pointIssue.message}
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
                             {!isPublished && (
@@ -934,7 +996,10 @@ export function ChecklistEditor({
                                   onClick={() =>
                                     setCriterion(index, {
                                       ...criterion,
-                                      options: [...criterion.options, { label: '', points: 0 }],
+                                      options: [
+                                        ...criterion.options,
+                                        { label: '', points: nextUnusedPoints(criterion.options) },
+                                      ],
                                     })
                                   }
                                 >
