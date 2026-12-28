@@ -89,6 +89,7 @@ it('recarrega a gestão quando a consulta inicial falha', async () => {
     .mockResolvedValueOnce(emptyDashboard)
   const { user, sessionEnded } = renderManagement()
 
+  expect(screen.getByRole('status')).toHaveClass('sr-only')
   expect(await screen.findByRole('alert')).toHaveTextContent('Gestão temporariamente indisponível.')
   expect(screen.getByRole('button', { name: 'Servidor indisponível' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
@@ -195,6 +196,7 @@ it('seleciona turmas no dialogo Nova prova e mantém a seleção após falha', a
   await user.click(create)
   expect(await screen.findByRole('button', { name: 'Voltar para provas' })).toBeVisible()
   expect(screen.getByText(title)).toBeVisible()
+  expect(screen.queryByText('Em preparação', { exact: true })).not.toBeInTheDocument()
   expect(screen.getByText('Turma A, Turma B')).toBeVisible()
   expect(screen.queryByRole('dialog', { name: 'Nova prova' })).not.toBeInTheDocument()
   expect(request).toHaveBeenCalledWith(base + '/exams', 'POST', { title, cohortIds: [91, 92] })

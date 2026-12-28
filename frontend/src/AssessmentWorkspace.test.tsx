@@ -88,7 +88,7 @@ describe('avaliação de estação', () => {
     expect(onSubmit).toHaveBeenCalledOnce()
   })
 
-  it('exibe Servidor indisponível com ação de tentativa no cabeçalho quando a API falha mesmo online', async () => {
+  it('permite tentar novamente sem exibir badge de conexão quando a API falha', async () => {
     const onRetryConnection = vi.fn()
     const user = userEvent.setup()
     render(<AssessmentWorkspace
@@ -101,7 +101,7 @@ describe('avaliação de estação', () => {
       canFinalize={false} finalizationHint="Recarregue para conferir as respostas."
     />)
 
-    expect(screen.getByText('Servidor indisponível')).toBeVisible()
+    expect(screen.queryByText('Servidor indisponível')).not.toBeInTheDocument()
     expect(screen.queryByText('Online')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Tentar novamente/i }))
     expect(onRetryConnection).toHaveBeenCalledOnce()
@@ -133,6 +133,7 @@ describe('avaliação de estação', () => {
     )
 
     expect(screen.getByText('Sem respostas')).toBeVisible()
+    expect(screen.queryByText('Online')).not.toBeInTheDocument()
     expect(screen.queryByText('Nota parcial')).not.toBeInTheDocument()
     expect(screen.getByText('—')).toHaveTextContent('— / 10')
     expect(screen.queryByText('0,0')).not.toBeInTheDocument()

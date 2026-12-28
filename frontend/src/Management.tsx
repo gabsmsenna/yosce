@@ -13,7 +13,6 @@ import {
   FileText,
   GraduationCap,
   History,
-  Loader2,
   Pencil,
   Play,
   Plus,
@@ -348,30 +347,19 @@ export default function Management({
             showingExamList ? 'pt-6' : 'pt-8',
           )}
         >
-          {!showingExamList ? (
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1">
-                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-                  {currentSection.title}
-                </h1>
-                <p className="text-sm text-muted-foreground">
-                  {currentSection.description}
-                </p>
-              </div>
-              <div role="status" className="min-h-6">
-                {pending && (
-                  <Badge variant="secondary">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    Aguarde…
-                  </Badge>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div role="status" className="sr-only">
-              {pending && 'Aguarde…'}
+          {!showingExamList && (
+            <div className="mb-6 space-y-1">
+              <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                {currentSection.title}
+              </h1>
+              <p className="text-sm text-muted-foreground">
+                {currentSection.description}
+              </p>
             </div>
           )}
+          <div role="status" className="sr-only">
+            {pending && 'Aguarde…'}
+          </div>
 
           {error && (
             <Alert variant="destructive" role="alert" className="mb-6">
@@ -1886,10 +1874,7 @@ function Exams({
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
               <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <CardTitle className="text-xl">{exam.title}</CardTitle>
-                  <ExamStatusBadge status={exam.status} />
-                </div>
+                <CardTitle className="text-xl">{exam.title}</CardTitle>
                 <CardDescription>
                   {pluralize(stations.length, 'estação configurada', 'estações configuradas')} nesta prova.
                 </CardDescription>

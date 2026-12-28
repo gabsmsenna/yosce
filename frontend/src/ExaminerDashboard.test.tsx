@@ -86,6 +86,7 @@ it('posiciona o título da estação no topo do cartão e mantém estações ind
   const active = station(3, 'Estação ativa', 'OPEN', [ana])
   renderDashboard('stations', [unavailable, completed, active])
 
+  expect(screen.queryByText(/com avaliações pendentes/)).not.toBeInTheDocument()
   const articles = screen.getAllByRole('article')
   expect(articles.map(card => within(card).getByRole('heading', { level: 2 }).textContent)).toEqual([
     'Estação ativa',
