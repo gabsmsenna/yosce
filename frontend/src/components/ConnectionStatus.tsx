@@ -58,12 +58,14 @@ export function ConnectionStatus({
   onRetry,
   retrying = false,
   announce = true,
+  showBadge = true,
   className,
 }: {
   state: ConnectionState
   onRetry?: () => void
   retrying?: boolean
   announce?: boolean
+  showBadge?: boolean
   className?: string
 }) {
   const meta = stateMeta[state]
@@ -77,19 +79,22 @@ export function ConnectionStatus({
           : WifiOff
 
   const showRetry = state === 'server-unavailable' && Boolean(onRetry)
+  if (!showBadge && !showRetry) return null
 
   return (
     <div className={cn('inline-flex shrink-0 items-center gap-1.5', className)}>
-      <span
-        role={announce ? 'status' : undefined}
-        className={cn(
-          'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
-          meta.className,
-        )}
-      >
-        <Icon aria-hidden className={cn('size-3.5 shrink-0', meta.iconClassName)} />
-        <span>{meta.label}</span>
-      </span>
+      {showBadge && (
+        <span
+          role={announce ? 'status' : undefined}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
+            meta.className,
+          )}
+        >
+          <Icon aria-hidden className={cn('size-3.5 shrink-0', meta.iconClassName)} />
+          <span>{meta.label}</span>
+        </span>
+      )}
       {showRetry && (
         <button
           type="button"

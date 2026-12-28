@@ -122,7 +122,7 @@ export function AssessmentWorkspace({
             state={resolvedConnectionState}
             onRetry={onRetryConnection}
             retrying={busy || saving}
-            announce={false}
+            showBadge={false}
             className="col-start-3 row-start-1 md:col-start-5"
           />
         </div>

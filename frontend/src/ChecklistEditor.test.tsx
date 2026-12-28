@@ -141,6 +141,7 @@ describe('ChecklistEditor', () => {
     const { user } = renderEditor({ initialDrafts: [], initialVersions: [] })
 
     await user.click(screen.getByRole('button', { name: /Novo checklist/i }))
+    expect(screen.queryByText('Novo checklist', { exact: true })).not.toBeInTheDocument()
 
     // Seleciona padrão Sim ou Não e cria o primeiro critério
     await user.click(screen.getByRole('radio', { name: /Sim ou Não/i }))

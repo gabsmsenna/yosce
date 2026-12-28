@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, Clock, BarChart3, ChevronRight, ClipboardList, Eye, Play, Search, Users } from 'lucide-react'
+import { ArrowRight, BarChart3, ChevronRight, ClipboardList, Eye, Play, Search, Users } from 'lucide-react'
 import type { DashboardStation, DashboardStudent, Station } from './api'
 import type { ConnectionState } from './components/ConnectionStatus'
 import { Badge } from './components/ui/badge'
@@ -325,26 +325,17 @@ export function ExaminerDashboard({ section, entries, connected, busy, onOpen, o
   })
   const completed = visible.filter(entry => status(entry) === 'Concluídas')
   const unavailable = visible.filter(entry => status(entry) === 'Indisponíveis')
-  const attention = entries?.filter(entry => entry.station.status === 'OPEN' && entry.students.some(item => !item.finalizedAt)).length ?? 0
   const reviewing = selected && (status(selected) === 'Concluídas' || status(selected) === 'Indisponíveis')
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{examinerSections.find(item => item.id === section)?.label}</h1>
-          <p className="text-sm text-muted-foreground">{{
-            stations: 'Selecione uma estação para avaliar estudantes ou consultar registros finalizados.',
-            students: 'Estudantes vinculados às estações atribuídas a você, por turma.',
-            reports: 'Acompanhe suas notas e revise as avaliações finalizadas.',
-          }[section]}</p>
-        </div>
-        {section === 'stations' && attention > 0 && (
-          <p className="inline-flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-sm font-medium">
-            <Clock aria-hidden className="size-4 shrink-0 text-brand-accent" />
-            {attention} {attention === 1 ? 'estação com avaliações pendentes' : 'estações com avaliações pendentes'}
-          </p>
-        )}
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{examinerSections.find(item => item.id === section)?.label}</h1>
+        <p className="text-sm text-muted-foreground">{{
+          stations: 'Selecione uma estação para avaliar estudantes ou consultar registros finalizados.',
+          students: 'Estudantes vinculados às estações atribuídas a você, por turma.',
+          reports: 'Acompanhe suas notas e revise as avaliações finalizadas.',
+        }[section]}</p>
       </div>
 
       {!entries ? (

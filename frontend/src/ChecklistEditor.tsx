@@ -604,16 +604,6 @@ export function ChecklistEditor({
     )
   }
 
-  const statusBadge = isPublished ? (
-    <Badge variant="success">Publicado</Badge>
-  ) : !draftId ? (
-    <Badge variant="secondary">Novo checklist</Badge>
-  ) : dirty ? (
-    <Badge variant="warning">Alterações não salvas</Badge>
-  ) : (
-    <Badge variant="outline">Rascunho salvo</Badge>
-  )
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -634,12 +624,9 @@ export function ChecklistEditor({
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <CardTitle>
-                  {isPublished ? 'Visualizar checklist publicado' : draftId ? 'Editar checklist' : 'Criar checklist'}
-                </CardTitle>
-                {statusBadge}
-              </div>
+              <CardTitle>
+                {isPublished ? 'Visualizar checklist publicado' : draftId ? 'Editar checklist' : 'Criar checklist'}
+              </CardTitle>
               <CardDescription>
                 {isPublished
                   ? 'Versões publicadas são imutáveis para garantir a integridade das avaliações.'
