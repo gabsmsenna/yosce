@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { AlertCircle, ChartColumn, CircleAlert, ClipboardList, GraduationCap, ListChecks, Play, Plus, RefreshCw, Users } from 'lucide-react'
+import { AlertCircle, ChartColumn, CircleAlert, ClipboardList, GraduationCap, ListChecks, Pencil, Play, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { HttpError, signedRequest, unavailable } from './session'
 import { ChecklistEditor, type ChecklistDraft, type ChecklistVersion } from './ChecklistEditor'
@@ -17,7 +17,7 @@ import { ExamStatusBadge } from './exams/examStatus'
 import { NewExamDialog } from './exams/NewExamDialog'
 import { StationDetailsDialog } from './exams/StationDetailsDialog'
 import { CohortsSection } from './management/CohortsSection'
-import { AssignCohortDialog } from './management/StudentDialogs'
+import { AssignCohortDialog, DialogError } from './management/StudentDialogs'
 import { StudentSheet } from './management/StudentSheet'
 import { StudentsSection } from './management/StudentsSection'
 import type { Actions, LatestExam, LatestExams, ManagedCohort, PerformManagementAction, Student } from './management/shared'
@@ -26,6 +26,9 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -214,9 +217,9 @@ export default function Management({
 
   function select(next: ManagementView) {
     setSelectedCohortId(undefined)
+    setSelectedExamId(undefined)
     setExamTarget(undefined)
     if (next === view) {
-      setSelectedExamId(undefined)
       window.scrollTo(0, 0)
       return
     }
@@ -358,7 +361,25 @@ export default function Management({
                 current =>
                   current && {
                     ...current,
-                    exams: [exam, ...current.exams.filter(item => item.id !== exam.id)],
+                    exams: current.exams.some(item => item.id === exam.id)
+                      ? current.exams.map(item => (item.id === exam.id ? exam : item))
+                      : [exam, ...current.exams],
+                    stations:
+                      exam.status === 'PREPARATION'
+                        ? current.stations.map(item =>
+                            item.examId === exam.id ? { ...item, studentCount: exam.studentCount } : item,
+                          )
+                        : current.stations,
+                  },
+              )
+            }
+            removeExam={removedId =>
+              setData(
+                current =>
+                  current && {
+                    ...current,
+                    exams: current.exams.filter(item => item.id !== removedId),
+                    stations: current.stations.filter(item => item.examId !== removedId),
                   },
               )
             }
@@ -523,6 +544,12 @@ function ReportPolicySettings({
   )
 }
 
+function examDeletionEffect(stationCount: number) {
+  if (stationCount === 0) return 'Esta ação remove a prova em preparação e não pode ser desfeita.'
+  const stations = stationCount === 1 ? 'A estação configurada' : `As ${stationCount} estações configuradas`
+  return `${stations} e os vínculos desta prova em preparação também serão removidos. Esta ação não pode ser desfeita.`
+}
+
 function Exams({
   tenant,
   data,
@@ -539,6 +566,7 @@ function Exams({
   perform,
   onSessionEnded,
   updateExam,
+  removeExam,
   addStation,
 }: Actions & {
   tenant: number
@@ -553,10 +581,13 @@ function Exams({
   error: string
   onSessionEnded: (message: string) => void
   updateExam: (exam: Exam) => void
+  removeExam: (examId: number) => void
   addStation: (station: Station) => void
 }) {
   const [filter, setFilter] = useState<ExamStatusFilter>('ALL')
   const [query, setQuery] = useState('')
+  const [editExamOpen, setEditExamOpen] = useState(false)
+  const [confirmDeleteExam, setConfirmDeleteExam] = useState(false)
   const [stationTitle, setStationTitle] = useState('')
   const [version, setVersion] = useState('')
   const [weight, setWeight] = useState('1')
@@ -585,6 +616,37 @@ function Exams({
     return Boolean(createdExam)
   }
 
+  async function editExam(input: { title: string; cohortIds: number[] }) {
+    if (!exam) return false
+    let updatedExam: Exam | undefined
+    await perform(
+      () => save<Exam>(`/exams/${exam.id}`, 'PUT', input),
+      updated => {
+        updatedExam = updated
+        updateExam(updated)
+      },
+      'Prova atualizada.',
+    )
+    return Boolean(updatedExam)
+  }
+
+  function deleteExam() {
+    if (!exam) return
+    const deletedId = exam.id
+    void perform(
+      () => save<void>(`/exams/${deletedId}`, 'DELETE'),
+      () => {
+        setConfirmDeleteExam(false)
+        setEditExamOpen(false)
+        removeExam(deletedId)
+        onSelectExamId(undefined)
+        resetStationForm()
+        window.scrollTo(0, 0)
+      },
+      'Prova excluída.',
+    )
+  }
+
   function resetStationForm() {
     setStationTitle('')
     setVersion('')
@@ -594,12 +656,16 @@ function Exams({
 
   function selectExam(id: number) {
     onSelectExamId(id)
+    setEditExamOpen(false)
+    setConfirmDeleteExam(false)
     resetStationForm()
     window.scrollTo(0, 0)
   }
 
   function backToExams() {
     onSelectExamId(undefined)
+    setEditExamOpen(false)
+    setConfirmDeleteExam(false)
     resetStationForm()
     window.scrollTo(0, 0)
     onRefresh()
@@ -678,19 +744,29 @@ function Exams({
           title={exam.title}
           badge={<ExamStatusBadge status={exam.status} />}
           description={description}
-          actions={stations.length > 0 && (
-            <Button
-              disabled={pending}
-              onClick={() => void perform(
-                () => save<Exam>(`/exams/${exam.id}/opening`, 'PUT'),
-                updateExam,
-                'Prova aberta para os avaliadores atribuídos.',
-              )}
-            >
-              <Play />
-              Abrir prova
+          actions={<>
+            <Button variant="outline-destructive" disabled={pending} onClick={() => setConfirmDeleteExam(true)}>
+              <Trash2 />
+              Excluir prova
             </Button>
-          )}
+            <Button variant="outline" disabled={pending} onClick={() => setEditExamOpen(true)}>
+              <Pencil />
+              Editar prova
+            </Button>
+            {stations.length > 0 && (
+              <Button
+                disabled={pending}
+                onClick={() => void perform(
+                  () => save<Exam>(`/exams/${exam.id}/opening`, 'PUT'),
+                  updateExam,
+                  'Prova aberta para os avaliadores atribuídos.',
+                )}
+              >
+                <Play />
+                Abrir prova
+              </Button>
+            )}
+          </>}
         />
         <h2 className="mb-4 text-lg font-semibold tracking-tight">Estações</h2>
         {stationList}
@@ -758,6 +834,33 @@ function Exams({
             </form>
           </CardContent>
         </Card>
+        <NewExamDialog
+          open={editExamOpen}
+          onOpenChange={setEditExamOpen}
+          exam={exam}
+          cohorts={cohorts}
+          pending={pending}
+          error={error}
+          onCreate={editExam}
+        />
+        {confirmDeleteExam && (
+          <Dialog open onOpenChange={open => { if (!open && !pending) setConfirmDeleteExam(false) }}>
+            <DialogContent showCloseButton={false} className="max-w-[520px]">
+              <DialogHeader className="pr-0">
+                <DialogTitle>Excluir prova</DialogTitle>
+                <DialogDescription>
+                  Excluir a prova <strong className="wrap-anywhere text-foreground">{exam.title}</strong>?{' '}
+                  {examDeletionEffect(stations.length)}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogError message={error} />
+              <DialogFooter>
+                <Button variant="outline" disabled={pending} onClick={() => setConfirmDeleteExam(false)}>Manter prova</Button>
+                <Button variant="destructive" disabled={pending} onClick={deleteExam}>Excluir prova</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
       </>
     )
   ) : (

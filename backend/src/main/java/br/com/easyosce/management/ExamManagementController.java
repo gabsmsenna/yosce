@@ -2,6 +2,7 @@ package br.com.easyosce.management;
 
 import br.com.easyosce.auth.InstitutionAccess;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -56,6 +57,21 @@ class ExamManagementController {
     ExamManagement.ConfiguredExam exam(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                              @RequestBody ExamManagement.ExamInput input) {
         return access.coordinate(jwt, tenant, () -> management.createExam(tenant, input));
+    }
+
+    @PutMapping("/exams/{id}")
+    ExamManagement.ConfiguredExam updateExam(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                             @PathVariable long id, @RequestBody ExamManagement.ExamInput input) {
+        return access.coordinate(jwt, tenant, () -> management.updateExam(tenant, id, input));
+    }
+
+    @DeleteMapping("/exams/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void deleteExam(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant, @PathVariable long id) {
+        access.coordinate(jwt, tenant, () -> {
+            management.deleteExam(tenant, id);
+            return null;
+        });
     }
 
     @PostMapping("/exams/{id}/stations")

@@ -25,9 +25,16 @@ export type NewExamCohortOption = {
   studentIds: number[]
 }
 
+export type EditableExam = {
+  id: number
+  title: string
+  cohortIds: number[]
+}
+
 export function NewExamDialog({
   open,
   onOpenChange,
+  exam,
   cohorts,
   pending,
   error = '',
@@ -35,13 +42,15 @@ export function NewExamDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  exam?: EditableExam
   cohorts: NewExamCohortOption[]
   pending: boolean
   error?: string
   onCreate: (input: { title: string; cohortIds: number[] }) => Promise<boolean>
 }) {
-  const [title, setTitle] = useState('')
-  const [cohortIds, setCohortIds] = useState<number[]>([])
+  const isEditing = Boolean(exam)
+  const [title, setTitle] = useState(exam?.title ?? '')
+  const [cohortIds, setCohortIds] = useState<number[]>(exam?.cohortIds ?? [])
   const titleInputRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
@@ -64,11 +73,14 @@ export function NewExamDialog({
   )
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setTitle(exam?.title ?? '')
+      setCohortIds(exam?.cohortIds ?? [])
+    } else {
       setTitle('')
       setCohortIds([])
     }
-  }, [open])
+  }, [open, exam?.id, exam?.title, exam?.cohortIds])
 
   const trimmedTitle = title.trim()
   const canSubmit = !pending && trimmedTitle.length > 0 && selectedCohortIds.length > 0
@@ -126,10 +138,12 @@ export function NewExamDialog({
       >
         <DialogHeader className="space-y-1.5 pr-0">
           <DialogTitle className="pr-10 text-[20px] font-semibold leading-7 text-foreground">
-            Nova prova
+            {isEditing ? 'Editar prova' : 'Nova prova'}
           </DialogTitle>
           <DialogDescription className="text-sm leading-relaxed text-muted-foreground">
-            Os estudantes das turmas selecionadas serão elegíveis em todas as estações da prova. Estações e avaliadores são configurados depois.
+            {isEditing
+              ? 'Altere o título ou as turmas elegíveis enquanto a prova estiver em preparação. As estações já configuradas serão atualizadas com os estudantes das turmas selecionadas.'
+              : 'Os estudantes das turmas selecionadas serão elegíveis em todas as estações da prova. Estações e avaliadores são configurados depois.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -235,7 +249,7 @@ export function NewExamDialog({
                 aria-describedby={helperId}
                 className="h-11 rounded-[10px] bg-primary px-4 text-white hover:bg-primary-hover"
               >
-                Criar e configurar estações
+                {isEditing ? 'Salvar alterações' : 'Criar e configurar estações'}
               </Button>
             </DialogFooter>
           </fieldset>

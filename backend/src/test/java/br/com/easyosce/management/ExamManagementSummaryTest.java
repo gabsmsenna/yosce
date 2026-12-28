@@ -396,6 +396,172 @@ class ExamManagementSummaryTest {
         assertEquals(List.of(), reports.latestStudentExams(TENANT_B));
     }
 
+    @Test
+    void updatesPreparationExamTitleCohortsAndSynchronizesStationStudentsUnderRuntimeRole() {
+        long checklistId = publishChecklist(TENANT_A, "Checklist Edicao");
+        long s1 = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-E1")).id();
+        long s2 = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Bruno", "MAT-E2")).id();
+        long s3 = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Carla", "MAT-E3")).id();
+        long cohortA = createCohort(TENANT_A, "Turma A", List.of(s1, s2));
+        long cohortB = createCohort(TENANT_A, "Turma B", List.of(s2, s3));
+        long emptyCohort = createCohort(TENANT_A, "Turma Vazia", List.of());
+        long tenantBS = management.createStudent(TENANT_B, new ExamManagement.StudentInput("Outro", "MAT-B1")).id();
+        long tenantBCohort = createCohort(TENANT_B, "Turma B Extern", List.of(tenantBS));
+
+        ExamManagement.ConfiguredExam created = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova Inicial", List.of(cohortA))
+        );
+        ExamManagement.Station station = management.addStation(TENANT_A, created.id(),
+            new ExamManagement.StationInput("Estacao 1", checklistId, BigDecimal.ONE, List.of(1L)));
+
+        transactions.executeWithoutResult(status -> {
+            db.sql("set local role easyosce_runtime").update();
+            db.sql("select set_config('osce.tenant_id', ?, true)").param(String.valueOf(TENANT_A)).query(String.class).single();
+            db.sql("select set_config('osce.coordinator', 'true', true)").query(String.class).single();
+
+            ExamManagement.ConfiguredExam updated = management.updateExam(
+                TENANT_A, created.id(), new ExamManagement.ExamInput("Prova Atualizada", List.of(cohortB))
+            );
+            assertEquals("Prova Atualizada", updated.title());
+            assertEquals("PREPARATION", updated.status());
+            assertEquals(List.of(cohortB), updated.cohortIds());
+            assertEquals(2, updated.studentCount());
+            assertEquals(1, updated.stationCount());
+
+            List<Long> stationStudents = db.sql("""
+                select student_id from station_student where tenant_id = ? and station_id = ? order by student_id
+                """).params(TENANT_A, station.id()).query(Long.class).list();
+            assertEquals(List.of(s2, s3), stationStudents);
+
+            assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, assertThrows(ResponseStatusException.class,
+                () -> management.updateExam(TENANT_A, created.id(),
+                    new ExamManagement.ExamInput("   ", List.of(cohortB)))).getStatusCode());
+            assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, assertThrows(ResponseStatusException.class,
+                () -> management.updateExam(TENANT_A, created.id(),
+                    new ExamManagement.ExamInput("Valida", List.of()))).getStatusCode());
+            assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, assertThrows(ResponseStatusException.class,
+                () -> management.updateExam(TENANT_A, created.id(),
+                    new ExamManagement.ExamInput("Valida", List.of(emptyCohort)))).getStatusCode());
+            assertEquals(HttpStatus.UNPROCESSABLE_CONTENT, assertThrows(ResponseStatusException.class,
+                () -> management.updateExam(TENANT_A, created.id(),
+                    new ExamManagement.ExamInput("Valida", List.of(tenantBCohort)))).getStatusCode());
+            assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> management.updateExam(TENANT_A, 999999L,
+                    new ExamManagement.ExamInput("Valida", List.of(cohortB)))).getStatusCode());
+            status.setRollbackOnly();
+        });
+
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+            () -> management.updateExam(TENANT_B, created.id(),
+                new ExamManagement.ExamInput("Outro tenant", List.of(tenantBCohort)))).getStatusCode());
+    }
+
+    @Test
+    void deletesPreparationExamWithStationsAndCohortsUnderRuntimeRole() {
+        long checklistId = publishChecklist(TENANT_A, "Checklist Exclusao");
+        long s1 = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-D1")).id();
+        long cohortA = createCohort(TENANT_A, "Turma Exclusao", List.of(s1));
+
+        ExamManagement.ConfiguredExam created = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova Para Excluir", List.of(cohortA))
+        );
+        ExamManagement.Station station = management.addStation(TENANT_A, created.id(),
+            new ExamManagement.StationInput("Estacao Para Excluir", checklistId, BigDecimal.ONE, List.of(1L)));
+
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+            () -> management.deleteExam(TENANT_B, created.id())).getStatusCode());
+
+        transactions.executeWithoutResult(status -> {
+            db.sql("set local role easyosce_runtime").update();
+            db.sql("select set_config('osce.tenant_id', ?, true)").param(String.valueOf(TENANT_A)).query(String.class).single();
+            db.sql("select set_config('osce.coordinator', 'true', true)").query(String.class).single();
+
+            management.deleteExam(TENANT_A, created.id());
+
+            assertTrue(management.overview(TENANT_A).exams().stream().noneMatch(e -> e.id() == created.id()));
+            assertTrue(management.overview(TENANT_A).stations().stream().noneMatch(st -> st.id() == station.id()));
+            assertEquals(0L, db.sql("select count(*) from exam_cohort where tenant_id = ? and exam_id = ?")
+                .params(TENANT_A, created.id()).query(Long.class).single());
+            assertEquals(0L, db.sql("select count(*) from station_examiner where tenant_id = ? and station_id = ?")
+                .params(TENANT_A, station.id()).query(Long.class).single());
+            assertEquals(0L, db.sql("select count(*) from station_student where tenant_id = ? and station_id = ?")
+                .params(TENANT_A, station.id()).query(Long.class).single());
+
+            assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+                () -> management.deleteExam(TENANT_A, created.id())).getStatusCode());
+            status.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void rejectsEditingAndDeletingExamAfterOpening() {
+        long checklistId = publishChecklist(TENANT_A, "Checklist Aberta");
+        long s1 = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-O1")).id();
+        long cohortA = createCohort(TENANT_A, "Turma Aberta", List.of(s1));
+
+        ExamManagement.ConfiguredExam created = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova Aberta", List.of(cohortA))
+        );
+        management.addStation(TENANT_A, created.id(),
+            new ExamManagement.StationInput("Estacao Aberta", checklistId, BigDecimal.ONE, List.of(1L)));
+        management.open(TENANT_A, created.id(), ACTOR_A);
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> management.updateExam(TENANT_A, created.id(),
+                new ExamManagement.ExamInput("Tentativa", List.of(cohortA)))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> management.deleteExam(TENANT_A, created.id())).getStatusCode());
+
+        resultsService.closeExam(TENANT_A, created.id(), ACTOR_A);
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> management.updateExam(TENANT_A, created.id(),
+                new ExamManagement.ExamInput("Tentativa Fechada", List.of(cohortA)))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> management.deleteExam(TENANT_A, created.id())).getStatusCode());
+
+        resultsService.publishExam(TENANT_A, created.id(), ACTOR_A);
+
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> management.updateExam(TENANT_A, created.id(),
+                new ExamManagement.ExamInput("Tentativa Publicada", List.of(cohortA)))).getStatusCode());
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+            () -> management.deleteExam(TENANT_A, created.id())).getStatusCode());
+    }
+
+    @Test
+    void blocksExamUpdateAndDeleteUnderRuntimeRoleWithoutCoordinatorFlag() {
+        long checklistId = publishChecklist(TENANT_A, "Checklist Sem Coordenador");
+        long s1 = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-NC1")).id();
+        long cohortA = createCohort(TENANT_A, "Turma NC", List.of(s1));
+
+        ExamManagement.ConfiguredExam created = management.createExam(
+            TENANT_A, new ExamManagement.ExamInput("Prova Protegida", List.of(cohortA))
+        );
+        ExamManagement.Station station = management.addStation(TENANT_A, created.id(),
+            new ExamManagement.StationInput("Estacao Protegida", checklistId, BigDecimal.ONE, List.of(1L)));
+
+        transactions.executeWithoutResult(status -> {
+            db.sql("set local role easyosce_runtime").update();
+            db.sql("select set_config('osce.tenant_id', ?, true)").param(String.valueOf(TENANT_A)).query(String.class).single();
+            db.sql("select set_config('osce.coordinator', 'false', true)").query(String.class).single();
+
+            assertEquals(0, db.sql("update exam set title = 'Alterado' where tenant_id = ? and id = ?")
+                .params(TENANT_A, created.id()).update());
+            assertEquals(0, db.sql("delete from station_student where tenant_id = ? and station_id = ?")
+                .params(TENANT_A, station.id()).update());
+            assertEquals(0, db.sql("delete from station_examiner where tenant_id = ? and station_id = ?")
+                .params(TENANT_A, station.id()).update());
+            assertEquals(0, db.sql("delete from station where tenant_id = ? and id = ?")
+                .params(TENANT_A, station.id()).update());
+            assertEquals(0, db.sql("delete from exam_cohort where tenant_id = ? and exam_id = ?")
+                .params(TENANT_A, created.id()).update());
+            assertEquals(0, db.sql("delete from exam where tenant_id = ? and id = ?")
+                .params(TENANT_A, created.id()).update());
+            status.setRollbackOnly();
+        });
+    }
+
     private void assertParityWithBuildResults(long tenant, ExamManagement.ConfiguredExam exam) {
         ExamResultsService.ReconciliationCounts counts = resultsService.results(tenant, exam.id()).counts();
         assertEquals(counts.expected(), exam.assessments().expected(), "expected parity");

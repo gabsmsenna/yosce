@@ -221,7 +221,7 @@ function AppSidebar({ menu, brand, busy, role, onRole, retry, account }: AppHead
           <>
             <div className="overflow-hidden group-data-[collapsible=icon]:hidden">
               <p className="mb-1.5 px-3 text-sm whitespace-nowrap">Usar o yosce como</p>
-              <div role="group" aria-label="Usar o yosce como" className="mx-1 grid grid-cols-2 rounded-xl bg-sidebar-track p-[3px]">
+              <div role="group" aria-label="Usar o yosce como" className="flex rounded-xl bg-sidebar-track p-[3px]">
                 {roles.map(([id, label]) => (
                   <button
                     key={id}
@@ -229,7 +229,7 @@ function AppSidebar({ menu, brand, busy, role, onRole, retry, account }: AppHead
                     disabled={busy}
                     aria-pressed={role === id}
                     onClick={() => switchRole(id)}
-                    className="min-h-10 cursor-pointer rounded-[9px] text-sm font-medium outline-hidden ring-sidebar-ring transition-colors hover:text-white focus-visible:ring-2 aria-pressed:bg-sidebar-primary aria-pressed:font-semibold aria-pressed:text-sidebar-primary-foreground"
+                    className="min-h-10 flex-auto cursor-pointer rounded-[9px] px-2 text-sm font-medium outline-hidden ring-sidebar-ring transition-colors hover:text-white focus-visible:ring-2 aria-pressed:bg-sidebar-primary aria-pressed:font-semibold aria-pressed:text-sidebar-primary-foreground"
                   >
                     {label}
                   </button>

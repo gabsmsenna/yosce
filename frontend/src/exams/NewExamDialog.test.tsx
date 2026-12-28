@@ -147,4 +147,39 @@ describe('NewExamDialog', () => {
     expect(title.parentElement).not.toHaveClass('pr-8')
     expect(description).not.toHaveClass('pr-8')
   })
+
+  it('preenche titulo e turmas ao editar uma prova em preparacao e envia alteracoes', async () => {
+    const user = userEvent.setup()
+    const onCreate = vi.fn().mockResolvedValue(true)
+    const onOpenChange = vi.fn()
+
+    render(
+      <NewExamDialog
+        open
+        onOpenChange={onOpenChange}
+        exam={{ id: 17, title: 'OSCE Inicial', cohortIds: [91] }}
+        cohorts={cohorts}
+        pending={false}
+        onCreate={onCreate}
+      />,
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Editar prova' })
+    const titleInput = within(dialog).getByLabelText('Título da prova')
+    expect(titleInput).toHaveValue('OSCE Inicial')
+    expect(within(dialog).getByRole('checkbox', { name: /Turma A/ })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: /Turma B/ })).not.toBeChecked()
+
+    await user.clear(titleInput)
+    await user.type(titleInput, 'OSCE Atualizada')
+    await user.click(within(dialog).getByRole('checkbox', { name: /Turma A/ }))
+    await user.click(within(dialog).getByRole('checkbox', { name: /Turma B/ }))
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar alterações' }))
+
+    expect(onCreate).toHaveBeenCalledWith({
+      title: 'OSCE Atualizada',
+      cohortIds: [92],
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
 })
