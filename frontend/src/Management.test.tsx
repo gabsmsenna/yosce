@@ -315,13 +315,16 @@ it('preserva o filtro e a busca na lista de provas ao abrir um detalhe e voltar'
 })
 
 it('adiciona uma estação com checklist e avaliador usando as turmas da prova', async () => {
+  const station = {
+    id: 31, examId: 17, title: 'Triagem', checklistId: 8, weight: 1, examinerCount: 1, studentCount: 1,
+  }
   const exam = {
     id: 17,
     title: 'Prova prática',
     status: 'PREPARATION' as const,
     cohortIds: [91],
     studentCount: 1,
-    stationCount: 0,
+    stationCount: 1,
     assessments: emptyAssessments,
     latestPublication: null,
   }
@@ -330,6 +333,7 @@ it('adiciona uma estação com checklist e avaliador usando as turmas da prova',
     exams: [exam],
     versions: [{ id: 8, title: 'Acolhimento', version: 1 }],
     examiners: [{ id: 4, name: 'Avaliador de teste' }],
+    stations: [{ ...station, id: 30, title: 'Anamnese' }],
   }
   request
     .mockResolvedValueOnce(initialOverview)
@@ -337,19 +341,28 @@ it('adiciona uma estação com checklist e avaliador usando as turmas da prova',
     .mockResolvedValueOnce(emptyDashboard)
     .mockResolvedValueOnce(initialOverview)
     .mockResolvedValueOnce([cohort])
+    .mockResolvedValueOnce(station)
     .mockResolvedValueOnce({
-      id: 31,
-      examId: 17,
-      title: 'Triagem',
-      checklistId: 8,
-      weight: 1,
-      examinerCount: 1,
-      studentCount: 1,
+      ...station,
+      checklist: {
+        id: 8, title: 'Acolhimento', version: 1,
+        criteria: [{ label: 'Confirma a identificação', options: [{ label: 'Realizou', points: 2.5 }] }],
+      },
+      examiners: initialOverview.examiners,
+    })
+    .mockRejectedValueOnce(new HttpError(404, 'Estação indisponível.'))
+    .mockResolvedValueOnce({
+      ...station, id: 30, title: 'Anamnese',
+      checklist: {
+        id: 7, title: 'Entrevista', version: 2,
+        criteria: [{ label: 'Investiga a queixa', options: [{ label: 'Completo', points: 3 }] }],
+      },
+      examiners: initialOverview.examiners,
     })
   const { user } = renderManagement()
   expect(await screen.findByText('Provas configuradas')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: 'Provas' }))
-  await user.click(screen.getByRole('button', { name: 'Prova prática — Em preparação — Adicionar estação' }))
+  await user.click(screen.getByRole('button', { name: 'Prova prática — Em preparação — Abrir prova' }))
   const add = screen.getByRole('button', { name: 'Adicionar estação' })
   expect(add).toBeDisabled()
 
@@ -369,6 +382,29 @@ it('adiciona uma estação com checklist e avaliador usando as turmas da prova',
   expect(request).toHaveBeenLastCalledWith(base + '/exams/17/stations', 'POST', {
     title: 'Triagem', checklistId: 8, weight: 1, examinerIds: [4],
   })
+
+  await user.type(screen.getByLabelText('Nome da estação'), 'Próxima estação')
+  const detailsButton = screen.getByRole('button', { name: 'Ver detalhes de Triagem' })
+  await user.click(detailsButton)
+  const dialog = within(screen.getByRole('dialog', { name: 'Triagem' }))
+  expect(await dialog.findByText('Acolhimento · versão 1')).toBeVisible()
+  expect(dialog.getByText('Confirma a identificação')).toBeVisible()
+  expect(dialog.getByText('2,5 pontos')).toBeVisible()
+  expect(dialog.getByText('Avaliador de teste')).toBeVisible()
+  expect(dialog.getByText('1 estudante')).toBeVisible()
+  expect(request).toHaveBeenLastCalledWith(base + '/exams/17/stations/31')
+  await user.keyboard('{Escape}')
+  expect(detailsButton).toHaveFocus()
+  expect(screen.getByLabelText('Nome da estação')).toHaveValue('Próxima estação')
+
+  await user.click(screen.getByRole('button', { name: 'Ver detalhes de Anamnese' }))
+  const anotherDialog = within(screen.getByRole('dialog', { name: 'Anamnese' }))
+  expect(await anotherDialog.findByRole('alert')).toHaveTextContent('Estação indisponível.')
+  expect(anotherDialog.queryByText('Confirma a identificação')).not.toBeInTheDocument()
+  await user.click(anotherDialog.getByRole('button', { name: 'Tentar novamente' }))
+  expect(await anotherDialog.findByText('Entrevista · versão 2')).toBeVisible()
+  expect(anotherDialog.getByText('Investiga a queixa')).toBeVisible()
+  expect(request).toHaveBeenLastCalledWith(base + '/exams/17/stations/30')
 })
 
 const cohort = {

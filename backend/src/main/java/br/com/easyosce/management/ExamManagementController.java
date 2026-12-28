@@ -64,6 +64,12 @@ class ExamManagementController {
         return access.coordinate(jwt, tenant, () -> management.addStation(tenant, id, input));
     }
 
+    @GetMapping("/exams/{id}/stations/{station}")
+    ExamManagement.StationDetail stationDetail(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                               @PathVariable long id, @PathVariable long station) {
+        return access.coordinate(jwt, tenant, () -> management.stationDetail(tenant, id, station));
+    }
+
     @PutMapping("/exams/{id}/opening")
     ExamManagement.ConfiguredExam open(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant, @PathVariable long id) {
         return access.coordinate(jwt, tenant, actor -> management.open(tenant, id, actor));

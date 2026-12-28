@@ -1004,6 +1004,36 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/StationInput'
+  /institutions/{tenant}/management/exams/{id}/stations/{station}:
+    parameters:
+    - $ref: '#/components/parameters/Tenant'
+    - $ref: '#/components/parameters/Station'
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    get:
+      summary: Consultar detalhes de uma estação configurada
+      description: Disponível para coordenadores com vínculo ativo na instituição. Durante a preparação, a contagem de estudantes considera as turmas atuais da prova e deduplica estudantes vinculados a mais de uma turma.
+      security:
+      - bearer: []
+      responses:
+        '200':
+          description: Configuração da estação e versão publicada do checklist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedStationDetail'
+        '401':
+          description: Sessão inválida ou expirada
+        '404':
+          description: Instituição ou estação indisponível para esta prova
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /institutions/{tenant}/management/exams/{id}/opening:
     parameters:
     - $ref: '#/components/parameters/Tenant'
@@ -2351,6 +2381,39 @@ components:
           type: integer
         studentCount:
           type: integer
+    ManagedStationDetail:
+      type: object
+      required:
+      - id
+      - title
+      - weight
+      - studentCount
+      - checklist
+      - examiners
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+          minLength: 1
+          maxLength: 150
+        weight:
+          type: number
+          minimum: 0.01
+          maximum: 9999.99
+          multipleOf: 0.01
+        studentCount:
+          type: integer
+          minimum: 0
+        checklist:
+          allOf:
+          - $ref: '#/components/schemas/PublishedVersion'
+          - $ref: '#/components/schemas/ChecklistInput'
+        examiners:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedExaminer'
     ManagementOverview:
       type: object
       required:

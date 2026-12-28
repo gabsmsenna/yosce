@@ -3,8 +3,10 @@ package br.com.easyosce.management;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
@@ -43,6 +45,11 @@ class ExamManagement {
                           int stationCount, ExamAssessmentSummary assessments, LatestPublication latestPublication) {}
     record StationInput(String title, Long checklistId, BigDecimal weight, List<Long> examinerIds) {}
     record Station(long id, long examId, String title, long checklistId, BigDecimal weight, int examinerCount, int studentCount) {}
+    record PublishedChecklist(long id, String title, int version, List<Criterion> criteria) {}
+    record StationDetail(long id, String title, BigDecimal weight, int studentCount, PublishedChecklist checklist,
+                         List<Examiner> examiners) {}
+    private record StationConfiguration(String title, BigDecimal weight, int studentCount, long checklistId,
+                                        String checklistTitle, int checklistVersion) {}
     record Overview(List<Student> students, List<Examiner> examiners, List<Draft> drafts,
                     List<Version> versions, List<ConfiguredExam> exams, List<Station> stations) {}
 
@@ -212,6 +219,57 @@ class ExamManagement {
             select tenant_id, :exam, id from cohort where tenant_id = :tenant and id in (:ids)
             """).param("tenant", tenant).param("exam", examId).param("ids", cohorts).update();
         return configuredExam(tenant, examId);
+    }
+
+    StationDetail stationDetail(long tenant, long examId, long stationId) {
+        StationConfiguration station = db.sql("""
+            select s.title, s.weight, v.id as checklist_id, v.title as checklist_title, v.version as checklist_version,
+                case when e.status = 'PREPARATION' then (
+                    select count(distinct cs.student_id) from exam_cohort ec
+                    join cohort_student cs on (cs.tenant_id, cs.cohort_id) = (ec.tenant_id, ec.cohort_id)
+                    where (ec.tenant_id, ec.exam_id) = (e.tenant_id, e.id)
+                ) else (
+                    select count(*) from station_student ss
+                    where (ss.tenant_id, ss.station_id) = (s.tenant_id, s.id)
+                ) end as student_count
+            from station s
+            join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
+            join checklist_version v on (v.tenant_id, v.id) = (s.tenant_id, s.checklist_id)
+            where s.tenant_id = ? and s.exam_id = ? and s.id = ?
+            """).params(tenant, examId, stationId).query(StationConfiguration.class).optional()
+            .orElseThrow(() -> missing("Estação indisponível."));
+
+        List<Examiner> examiners = db.sql("""
+            select e.id, e.name from station_examiner se
+            join examiner e on (e.tenant_id, e.id) = (se.tenant_id, se.examiner_id)
+            where se.tenant_id = ? and se.station_id = ? order by e.name, e.id
+            """).params(tenant, stationId).query(Examiner.class).list();
+        PublishedChecklist checklist = new PublishedChecklist(station.checklistId(), station.checklistTitle(),
+            station.checklistVersion(), publishedCriteria(tenant, station.checklistId()));
+        return new StationDetail(stationId, station.title(), station.weight(), station.studentCount(), checklist, examiners);
+    }
+
+    private List<Criterion> publishedCriteria(long tenant, long checklistId) {
+        return db.sql("""
+            select c.position, c.label, o.option_id, o.label as option_label, o.points from criterion c
+            left join criterion_option o
+                on (o.tenant_id, o.checklist_id, o.position) = (c.tenant_id, c.checklist_id, c.position)
+            where c.tenant_id = ? and c.checklist_id = ? order by c.position, o.option_id
+            """).params(tenant, checklistId).query(rows -> {
+                var criteria = new LinkedHashMap<Integer, Criterion>();
+                while (rows.next()) {
+                    int position = rows.getInt("position");
+                    Criterion criterion = criteria.get(position);
+                    if (criterion == null) {
+                        criterion = new Criterion(rows.getString("label"), new ArrayList<>());
+                        criteria.put(position, criterion);
+                    }
+                    if (rows.getObject("option_id") != null) {
+                        criterion.options().add(new Option(rows.getString("option_label"), rows.getBigDecimal("points")));
+                    }
+                }
+                return List.copyOf(criteria.values());
+            });
     }
 
     Station addStation(long tenant, long examId, StationInput input) {

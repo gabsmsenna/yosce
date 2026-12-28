@@ -34,6 +34,7 @@ import { ExamList } from './exams/ExamList'
 import type { ExamStatusFilter } from './exams/examRow'
 import { ExamStatusBadge } from './exams/examStatus'
 import { NewExamDialog } from './exams/NewExamDialog'
+import { StationDetailsDialog } from './exams/StationDetailsDialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -1927,6 +1928,15 @@ function Exams({
                           {pluralize(exam.status === 'PREPARATION' ? (examStudentCount ?? 0) : item.studentCount, 'estudante', 'estudantes')}
                         </Badge>
                         <Badge variant="secondary">Peso {item.weight}</Badge>
+                        {(exam.status === 'PREPARATION' || exam.status === 'OPEN') && (
+                          <StationDetailsDialog
+                            tenant={tenant}
+                            examId={exam.id}
+                            stationId={item.id}
+                            title={item.title}
+                            onSessionEnded={onSessionEnded}
+                          />
+                        )}
                       </div>
                     </li>
                   ))}

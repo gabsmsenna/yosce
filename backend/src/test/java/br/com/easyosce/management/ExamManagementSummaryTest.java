@@ -3,6 +3,7 @@ package br.com.easyosce.management;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
@@ -14,9 +15,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -315,6 +318,33 @@ class ExamManagementSummaryTest {
             assertTrue(serialized.get("latestPublication").isNull());
             status.setRollbackOnly();
         });
+    }
+
+    @Test
+    void stationDetailsCountCurrentStudentsOnceAndRequireMatchingTenantAndExam() {
+        long checklistId = publishChecklist(TENANT_A, "Checklist da estação");
+        long firstStudent = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Ana", "MAT-1")).id();
+        long secondStudent = management.createStudent(TENANT_A, new ExamManagement.StudentInput("Eva", "MAT-2")).id();
+        long firstCohort = createCohort(TENANT_A, "Turma A", List.of(firstStudent));
+        long secondCohort = createCohort(TENANT_A, "Turma B", List.of(firstStudent));
+        long exam = management.createExam(TENANT_A, new ExamManagement.ExamInput("Prova", List.of(firstCohort, secondCohort))).id();
+        var station = management.addStation(TENANT_A, exam,
+            new ExamManagement.StationInput("Anamnese", checklistId, new BigDecimal("1.50"), List.of(1L)));
+        assertEquals(1, station.studentCount());
+        db.sql("insert into cohort_student (tenant_id, cohort_id, student_id) values (?, ?, ?)")
+            .params(TENANT_A, secondCohort, secondStudent).update();
+
+        var details = management.stationDetail(TENANT_A, exam, station.id());
+        assertEquals(2, details.studentCount());
+        assertEquals(0, new BigDecimal("1.50").compareTo(details.weight()));
+        assertEquals(List.of(new ExamManagement.Examiner(1, "Examinador A")), details.examiners());
+        assertEquals(checklistId, details.checklist().id());
+        assertEquals(List.of("Zero", "Parcial", "Total"),
+            details.checklist().criteria().getFirst().options().stream().map(ExamManagement.Option::label).toList());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+            () -> management.stationDetail(TENANT_B, exam, station.id())).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+            () -> management.stationDetail(TENANT_A, 0, station.id())).getStatusCode());
     }
 
     private void assertParityWithBuildResults(long tenant, ExamManagement.ConfiguredExam exam) {
