@@ -45,6 +45,7 @@ import {
   clearAllLeases,
   clearLease,
   commitOfflineFinalization,
+  countAccountPending,
   discardConflictRecord,
   discardEditingDraft,
   displayDraft,
@@ -53,6 +54,8 @@ import {
   enqueue,
   finalizeDraft,
   forgetDraft,
+  getStationLease,
+  isPendingOrDirty,
   listAccountAssessments,
   loadLocalAssessment,
   loadStationPack,
@@ -494,6 +497,12 @@ function AssessmentApp({
     if (pendingRecords.length > 0) {
       void drainAllPending(retry)
     }
+    if (activeRecord?.syncState === 'editing' && !activeRecord.serverExists && assessment) {
+      if (expired || retry) {
+        await prepareStationOffline(assessment.station.id)
+      }
+      return
+    }
     if (!prepared || activeRecord?.syncState !== 'editing' || !activeRecord.serverExists || syncInFlight.current || (conflict && !retry)) {
       return
     }
@@ -529,27 +538,32 @@ function AssessmentApp({
 
   const pendingRecords = localRecords.filter(r => r.syncState === 'pending')
   const conflictRecords = localRecords.filter(r => r.syncState === 'conflict')
-  const remaining = prepared && activeRecord?.syncState === 'editing' && activeRecord.serverExists
-    ? prepared.data.queue.length
-    : 0
+  const remaining = activeRecord?.syncState === 'editing' && activeRecord.serverExists
+    ? activeRecord.queue.length
+    : (prepared && activeRecord?.syncState === 'editing' ? prepared.data.queue.length : 0)
   const activeLeaseUntil = stationLease?.until ?? prepared?.lease.until
 
   useEffect(() => {
     const online = () => {
       setConnected(true)
       void drainAllPending()
-      if (prepared) void synchronize()
+      if (prepared || (activeRecord?.syncState === 'editing' && !activeRecord.serverExists)) {
+        void synchronize()
+      }
     }
     const offline = () => setConnected(false)
     window.addEventListener('online', online)
     window.addEventListener('offline', offline)
     const tick = window.setInterval(() => {
-      if (activeLeaseUntil && Date.now() >= activeLeaseUntil) setExpired(true)
+      const nowExpired = Boolean(activeLeaseUntil && Date.now() >= activeLeaseUntil)
+      if (nowExpired) setExpired(true)
       if (navigator.onLine) {
         if (pendingRecords.length > 0 && !drainInFlight.current && !drainError) {
           void drainAllPending()
         }
-        if (prepared && (remaining || (activeLeaseUntil && Date.now() >= activeLeaseUntil)) && !conflict) {
+        if (prepared && (remaining || nowExpired) && !conflict) {
+          void synchronize()
+        } else if (activeRecord?.syncState === 'editing' && !activeRecord.serverExists && (expired || nowExpired)) {
           void synchronize()
         }
       }
@@ -559,7 +573,7 @@ function AssessmentApp({
       window.removeEventListener('offline', offline)
       window.clearInterval(tick)
     }
-  }, [activeLeaseUntil, prepared?.lease, remaining, conflict, pendingRecords.length, drainError])
+  }, [activeLeaseUntil, prepared?.lease, remaining, conflict, pendingRecords.length, drainError, activeRecord?.syncState, activeRecord?.serverExists, expired])
 
   useEffect(() => {
     if (prepared && remaining && connected && !syncError && !conflict) void synchronize()
@@ -663,6 +677,11 @@ function AssessmentApp({
         if (!cachedPack) {
           throw new Error('Esta estação ainda não foi preparada para uso offline. Conecte-se à internet.')
         }
+        const cachedLease = await getStationLease(scope, item.id)
+        if (cachedLease) {
+          setStationLease(cachedLease)
+          setExpired(cachedLease.until <= Date.now())
+        }
         setStationPack(cachedPack)
         setEligible(cachedPack.pack.students.map(s => s.student))
         await refreshLocalRecords()
@@ -703,7 +722,9 @@ function AssessmentApp({
     if (!pack) {
       throw new Error('Pacote offline desta estação indisponível. Reconecte para abrir a avaliação.')
     }
-    const rec = await openLocalAssessment(scope, pack, studentId)
+    const { record: rec, lease } = await openLocalAssessment(scope, pack, studentId)
+    setStationLease(lease)
+    setExpired(lease.until <= Date.now())
     setActiveRecord(rec)
     setAssessment(displayRecord(rec))
     setConflict(false)
@@ -712,9 +733,9 @@ function AssessmentApp({
     setConfirming(false)
     setPickerOpen(false)
     setCompletionNotice(undefined)
-    if (rec.serverExists && stationLease) {
+    if (rec.serverExists && rec.syncState === 'editing') {
       setPrepared({
-        lease: { ...stationLease, student: studentId },
+        lease: { ...lease, student: studentId },
         data: { server: rec.server, queue: rec.queue },
       })
     } else {
@@ -953,6 +974,7 @@ function AssessmentApp({
 
   function saveNotes() {
     if (!assessment || !scope || pending || finalized || isPendingLocal || isConflictLocal || closed || !connected || syncing || remaining || conflict || expired || !activeRecord?.serverExists) return
+    if (activeRecord?.queue.length) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Salvando observação…', async () => {
       const saved = await request<Assessment>(path + '/notes', 'PUT', {
@@ -990,6 +1012,7 @@ function AssessmentApp({
       })
       return
     }
+    if (activeRecord?.queue.length) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Finalizando…', async () => {
       try {
@@ -1055,7 +1078,9 @@ function AssessmentApp({
   const retryConnection = assessment
     ? () => {
         if (pendingRecords.length > 0) void drainAllPending(true)
-        if (prepared && (remaining > 0 || syncError)) {
+        if (activeRecord?.syncState === 'editing' && !activeRecord.serverExists) {
+          void prepareStationOffline(assessment.station.id)
+        } else if (prepared && (remaining > 0 || syncError || expired)) {
           void synchronize(true)
         } else if (connected && !isPendingLocal && !isConflictLocal) {
           void run('Recarregando avaliação…', async () => {
@@ -1084,7 +1109,7 @@ function AssessmentApp({
   const headerConnection: HeaderConnection = {
     connected,
     offlineDraft: Boolean(prepared || activeRecord || stationPack) && !expired,
-    pendingOfflineCount: pendingRecords.length + conflictRecords.length,
+    pendingOfflineCount: localRecords.filter(isPendingOrDirty).length,
     state: connectionState,
     onRetry: retryConnection,
   }
@@ -1501,7 +1526,7 @@ function AssessmentApp({
                 blockedFinalization && showLocalDraftWarning ? 'Aguarde a confirmação das respostas.' :
                   count < total ? 'Responda aos critérios pendentes.' :
                     summary.score === null ? 'O checklist precisa ter uma pontuação máxima positiva.' :
-                      isOfflineFinalizationPath && !connected ? 'Será salva neste dispositivo como pendente de envio.' : undefined}
+                      isOfflineFinalizationPath ? 'Será salva neste dispositivo como pendente de envio.' : undefined}
             notesEditor={scope && (!finalized && !isPendingLocal && !isConflictLocal && !closed ? (
                 <Card>
                   <CardHeader className="pb-3">
@@ -1659,14 +1684,14 @@ function AssessmentApp({
           {confirming && (
             <EvaluationReview
               assessment={assessment} summary={summary} notes={notesDraft} busy={busy}
-              blocked={blockedFinalization} offline={isOfflineFinalizationPath && !connected} error={error}
+              blocked={blockedFinalization} offline={isOfflineFinalizationPath} error={error}
               onCancel={() => { setConfirming(false); setError('') }} onSubmit={finalize}
             />
           )}
           {pickerOpen && (
             <EvaluationStudentPicker
               current={assessment.student.id} roster={roster} notice={completionNotice} loading={busy}
-              closed={closed} canOpen={!switchBlocked} error={error}
+              closed={closed} connected={connected} canOpen={!switchBlocked} error={error}
               onClose={() => { setPickerOpen(false); setError('') }}
               onRetry={openStudentPicker} onOpen={switchStudent}
             />
@@ -1717,6 +1742,15 @@ function AuthenticatedApp() {
   const [pending, setPending] = useState(true)
   const [coordinate, setCoordinate] = useState(false)
   const [error, setError] = useState('')
+  const [globalPendingOfflineCount, setGlobalPendingOfflineCount] = useState(0)
+
+  useEffect(() => {
+    if (!account || !institution || !offlineEnabled || !coordinate) {
+      setGlobalPendingOfflineCount(0)
+      return
+    }
+    void countAccountPending(account, institution.id).then(setGlobalPendingOfflineCount).catch(() => {})
+  }, [account, institution?.id, coordinate])
 
   async function loadInstitutions() {
     const available = await signedRequest<Institution[]>('/institutions')
@@ -1844,7 +1878,7 @@ function AuthenticatedApp() {
       onLogout={institutions || institution ? () => void requestExit() : undefined}
       busy={pending || sectionBusy}
       menu={menu}
-      connection={connection}
+      connection={connection ?? (globalPendingOfflineCount > 0 ? { pendingOfflineCount: globalPendingOfflineCount } : undefined)}
       settings={settings}
     />
   )

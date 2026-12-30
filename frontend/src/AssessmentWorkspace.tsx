@@ -328,13 +328,14 @@ function pickerBadge(item: PickerStudent, isCurrent: boolean): { label: string; 
   }
 }
 
-export function EvaluationStudentPicker({ current, roster, notice, loading, canOpen, closed, error, onClose, onRetry, onOpen }: {
+export function EvaluationStudentPicker({ current, roster, notice, loading, canOpen, closed, connected = true, error, onClose, onRetry, onOpen }: {
   current: number
   roster?: PickerStudent[]
   notice?: string
   loading: boolean
   canOpen: boolean
   closed: boolean
+  connected?: boolean
   error: string
   onClose: () => void
   onRetry: () => void
@@ -359,7 +360,8 @@ export function EvaluationStudentPicker({ current, roster, notice, loading, canO
           {roster?.map(item => {
             const isCurrent = item.student.id === current
             const meta = pickerBadge(item, isCurrent)
-            const disabled = isCurrent || meta.blocked || (closed && !item.finalizedAt && item.pickerStatus !== 'confirmed' && item.pickerStatus !== 'conflict' && item.pickerStatus !== 'pending') || loading
+            const confirmedOffline = !connected && (item.pickerStatus === 'confirmed' || Boolean(item.finalizedAt))
+            const disabled = isCurrent || meta.blocked || confirmedOffline || (closed && !item.finalizedAt && item.pickerStatus !== 'confirmed' && item.pickerStatus !== 'conflict' && item.pickerStatus !== 'pending') || loading
             return (
               <li key={item.student.id}>
                 <button

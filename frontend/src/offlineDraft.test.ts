@@ -15,6 +15,7 @@ import {
   listAccountAssessments,
   loadStationPack,
   openLocalAssessment,
+  pendingDraft,
   prepareDraft,
   resetOfflineDatabaseForTests,
   restoreOfflineSession,
@@ -177,7 +178,9 @@ describe('offlineDraft v2 (IndexedDB cifrado e fila multi-aluno)', () => {
     await expect(openLocalAssessment(scopeA, packFixture, 105)).rejects.toThrow(/ocorrência/i)
 
     // Estudante 1 (novo offline, nota zero em um critério + observação)
-    await openLocalAssessment(scopeA, packFixture, 101)
+    const opened1 = await openLocalAssessment(scopeA, packFixture, 101)
+    expect(opened1.lease.station).toBe(10)
+    expect(opened1.lease.activeStudent).toBe(101)
     await saveLocalAnswer(scopeA, 10, 101, 1, 1) // 0 pts
     await saveLocalAnswer(scopeA, 10, 101, 2, 2) // 1 pt
     await saveLocalNotes(scopeA, 10, 101, 'Observação Ana')
@@ -292,6 +295,63 @@ describe('offlineDraft v2 (IndexedDB cifrado e fila multi-aluno)', () => {
     await discardConflictRecord(scopeA, 10, 102)
     const afterDiscard = await listAccountAssessments('acc-a', 1)
     expect(afterDiscard.find(r => r.studentId === 102)).toBeUndefined()
+
+    // 401 durante drenagem pausa imediatamente, reporta authEnded=true e preserva pendências
+    await openLocalAssessment(scopeA, packFixture, 102)
+    await saveLocalAnswer(scopeA, 10, 102, 1, 2)
+    await saveLocalAnswer(scopeA, 10, 102, 2, 3)
+    await commitOfflineFinalization(scopeA, 10, 102, 'Aguardando reauth')
+
+    const authFail = await drainPendingSubmissions('acc-a', 1, async () => {
+      throw new HttpError(401, 'Sua sessão terminou. Entre novamente.')
+    })
+    expect(authFail.authEnded).toBe(true)
+    expect(authFail.confirmed).toBe(0)
+    expect(authFail.conflicts).toBe(0)
+    expect(await countAccountPending('acc-a', 1)).toBe(1)
+  })
+
+  it('preserva respostas de rascunho criado offline ao reabrir online e mantém activeStudent ao atualizar pacote', async () => {
+    let now = new Date('2026-12-29T12:00:00Z').getTime()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+    await saveStationPack(scopeA, packFixture)
+    // Abre OWN_DRAFT offline -> retorna lease ativo para sincronização ao reconectar
+    const openedOwn = await openLocalAssessment(scopeA, packFixture, 102)
+    expect(openedOwn.record.serverExists).toBe(true)
+    expect(openedOwn.lease.until).toBe(now + OFFLINE_WINDOW_MS)
+
+    // Abre aluno novo offline (serverExists: false), responde 1 critério e digita observação
+    await openLocalAssessment(scopeA, packFixture, 101)
+    await saveLocalAnswer(scopeA, 10, 101, 1, 2)
+    await saveLocalNotes(scopeA, 10, 101, 'Observação pré-reconexão')
+
+    // pendingDraft NÃO pode descartar trabalho local não sincronizado
+    const freshServer = makeServerAssessment(101, 'Ana', {}, null, null, null, 0)
+    const pendingCheck = await pendingDraft(scopeA, freshServer)
+    expect(pendingCheck).toBeDefined()
+
+    // Reabrir online (prepareDraft) promove respostas locais para queue sem sobrescrever!
+    const promoted = await prepareDraft(scopeA, freshServer)
+    expect(promoted.data.queue).toHaveLength(1)
+    expect(promoted.data.queue[0]).toMatchObject({ baseRevision: 0, position: 1, optionId: 2 })
+    const records = await listAccountAssessments('acc-a', 1)
+    const rec101 = records.find(r => r.studentId === 101)
+    expect(rec101?.serverExists).toBe(true)
+    expect(rec101?.notesDraft).toBe('Observação pré-reconexão')
+    expect(rec101?.notesDirty).toBe(true)
+
+    // Expiração da janela de 2h em rascunho local + renovação via saveStationPack preserva activeStudent e destrava
+    await openLocalAssessment(scopeA, packFixture, 103)
+    await saveLocalAnswer(scopeA, 10, 103, 1, 1)
+    now += OFFLINE_WINDOW_MS + 1000
+    await expect(saveLocalAnswer(scopeA, 10, 103, 2, 2)).rejects.toThrow(/expirou/i)
+
+    const renewed = await saveStationPack(scopeA, packFixture)
+    expect(renewed.lease.activeStudent).toBe(103)
+    expect(renewed.lease.until).toBe(now + OFFLINE_WINDOW_MS)
+    const afterRenew = await saveLocalAnswer(scopeA, 10, 103, 2, 2)
+    expect(displayRecord(afterRenew).answers).toEqual({ 1: 1, 2: 2 })
   })
 
   it('isola contas em tablet compartilhado e permite descartar rascunho em edição antes de trocar aluno', async () => {

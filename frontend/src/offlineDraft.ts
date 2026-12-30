@@ -245,12 +245,16 @@ async function decryptValue<T>(id: string, record: EncryptedRecord): Promise<T> 
   return JSON.parse(new TextDecoder().decode(plain)) as T
 }
 
-function shouldProtect(record: LocalAssessmentRecord) {
+function hasUnsyncedLocalWork(record: LocalAssessmentRecord) {
   if (record.syncState === 'pending' || record.syncState === 'conflict') return true
   if (record.syncState === 'editing') {
-    return record.queue.length > 0 || record.notesDirty || !record.serverExists || Object.keys(record.server.answers).length > 0
+    return record.queue.length > 0 || record.notesDirty || (!record.serverExists && Object.keys(record.server.answers).length > 0)
   }
   return false
+}
+
+function shouldProtect(record: LocalAssessmentRecord) {
+  return hasUnsyncedLocalWork(record) || (record.syncState === 'editing' && Object.keys(record.server.answers).length > 0)
 }
 
 function normalizeRecord(id: string, raw: LocalAssessmentRecord | DraftData, savedAt: number): LocalAssessmentRecord {
@@ -311,14 +315,16 @@ async function sweepExpiredUnprotected() {
   })
 }
 
-async function refreshStationLease(scope: DraftScope, stationId: number, activeStudent?: number): Promise<StationLease> {
-  const lease: StationLease = {
-    ...scope,
-    station: stationId,
-    until: Date.now() + OFFLINE_WINDOW_MS,
-    activeStudent,
-  }
-  await lock(activeStationKey, async () => {
+async function refreshStationLease(scope: DraftScope, stationId: number, activeStudent?: number | null): Promise<StationLease> {
+  return lock(activeStationKey, async () => {
+    const existing = await getRaw<StationLease>(META_STORE, stationLeaseKey(scope, stationId))
+    const resolvedStudent = activeStudent === undefined ? existing?.activeStudent : (activeStudent ?? undefined)
+    const lease: StationLease = {
+      ...scope,
+      station: stationId,
+      until: Date.now() + OFFLINE_WINDOW_MS,
+      activeStudent: resolvedStudent,
+    }
     const db = await openDatabase()
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(META_STORE, 'readwrite')
@@ -329,11 +335,11 @@ async function refreshStationLease(scope: DraftScope, stationId: number, activeS
       tx.onabort = () => reject(tx.error)
       tx.onerror = () => reject(tx.error)
     })
+    return lease
   })
-  return lease
 }
 
-async function getStationLease(scope: Pick<DraftScope, 'account' | 'tenant'>, stationId: number): Promise<StationLease | undefined> {
+export async function getStationLease(scope: Pick<DraftScope, 'account' | 'tenant'>, stationId: number): Promise<StationLease | undefined> {
   return getRaw<StationLease>(META_STORE, stationLeaseKey(scope, stationId))
 }
 
@@ -454,13 +460,16 @@ export function displayRecord(record: LocalAssessmentRecord): Assessment {
   return { ...record.server, answers, notes: record.notesDraft || null }
 }
 
-export async function openLocalAssessment(scope: DraftScope, pack: OfflinePack, studentId: number): Promise<LocalAssessmentRecord> {
+export async function openLocalAssessment(scope: DraftScope, pack: OfflinePack, studentId: number): Promise<{ record: LocalAssessmentRecord; lease: StationLease }> {
   const stationId = pack.station.id
   const id = assessmentKey(scope, stationId, studentId)
+  let activeLease: StationLease | undefined
   const record = await lock(id, async () => {
     const existing = await readRecord(id)
     if (existing) {
-      if (existing.syncState === 'editing') await requireActiveWindow(scope, stationId)
+      activeLease = existing.syncState === 'editing'
+        ? await requireActiveWindow(scope, stationId)
+        : await getStationLease(scope, stationId)
       return existing
     }
     const entry = pack.students.find(item => item.student.id === studentId)
@@ -474,7 +483,7 @@ export async function openLocalAssessment(scope: DraftScope, pack: OfflinePack, 
     if (entry.availability === 'FINALIZED') {
       throw new Error('Esta avaliação já foi finalizada no servidor.')
     }
-    await requireActiveWindow(scope, stationId)
+    activeLease = await requireActiveWindow(scope, stationId)
     const isOwnDraft = entry.availability === 'OWN_DRAFT' && Boolean(entry.ownDraft)
     const synthesized: Assessment = {
       station: pack.station,
@@ -502,7 +511,11 @@ export async function openLocalAssessment(scope: DraftScope, pack: OfflinePack, 
     return created
   })
   await setActiveStationStudent(scope, stationId, studentId)
-  return record
+  const lease: StationLease = {
+    ...(activeLease ?? { ...scope, station: stationId, until: Date.now() + OFFLINE_WINDOW_MS }),
+    activeStudent: studentId,
+  }
+  return { record, lease }
 }
 
 export async function saveLocalAnswer(scope: DraftScope, stationId: number, studentId: number, position: number, optionId: number): Promise<LocalAssessmentRecord> {
@@ -782,7 +795,29 @@ export async function prepareDraft(scope: DraftScope, server: Assessment, discar
   const id = assessmentKey(scope, stationId, studentId)
   const record = await lock(id, async () => {
     const cached = discard ? undefined : await readRecord(id)
-    if (cached && (cached.queue.length || cached.syncState === 'pending' || cached.syncState === 'conflict')) {
+    if (cached && hasUnsyncedLocalWork(cached)) {
+      if (!cached.serverExists && cached.syncState === 'editing') {
+        const localAnswers = Object.entries(cached.server.answers)
+          .map(([pos, opt]) => [Number(pos), opt] as const)
+          .sort((a, b) => a[0] - b[0])
+        const promotedQueue: DraftOperation[] = localAnswers.map(([position, optionId], index) => ({
+          id: crypto.randomUUID(),
+          baseRevision: server.revision + index,
+          position,
+          optionId,
+        }))
+        const promoted: LocalAssessmentRecord = {
+          ...cached,
+          server,
+          serverExists: true,
+          queue: promotedQueue,
+          notesDraft: cached.notesDraft,
+          notesDirty: cached.notesDraft !== (server.notes ?? ''),
+          updatedAt: Date.now(),
+        }
+        await writeRecord(id, promoted)
+        return promoted
+      }
       return cached
     }
     const next: LocalAssessmentRecord = {
@@ -809,7 +844,7 @@ export async function pendingDraft(scope: DraftScope, server: Assessment): Promi
   const id = assessmentKey(scope, stationId, studentId)
   const record = await lock(id, async () => {
     const current = await readRecord(id)
-    if (current && current.syncState === 'editing' && !current.queue.length && !current.notesDirty) {
+    if (current && current.syncState === 'editing' && !hasUnsyncedLocalWork(current)) {
       await removeRaw(ASSESSMENTS_STORE, id)
       return undefined
     }
