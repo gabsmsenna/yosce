@@ -75,6 +75,7 @@ class ExamResultsService {
     }
 
     CloseResult closeExam(long tenant, long examId, UUID actor) {
+        lockExamSubmissions(tenant, examId);
         ExamManagement.Exam exam = findExam(tenant, examId, true);
         if ("PREPARATION".equals(exam.status())) {
             throw conflict("A prova ainda não foi aberta.");
@@ -104,6 +105,7 @@ class ExamResultsService {
 
     ExamResultsView recordOccurrence(long tenant, long examId, long stationId, long studentId,
                                      OccurrenceInput input, UUID actor) {
+        lockExamSubmissions(tenant, examId);
         ExamManagement.Exam exam = findExam(tenant, examId, true);
         if ("PREPARATION".equals(exam.status())) {
             throw conflict("Abra a prova antes de registrar ocorrências.");
@@ -521,6 +523,11 @@ class ExamResultsService {
                 Map.entry(rs.getInt("position"), rs.getInt("option_id"))).list()
             .forEach(entry -> answers.put(entry.getKey(), entry.getValue()));
         return answers;
+    }
+
+    private void lockExamSubmissions(long tenant, long examId) {
+        db.sql("select pg_advisory_xact_lock(hashtextextended('osce-exam:' || ? || ':' || ?, 0))")
+            .params(tenant, examId).query().singleValue();
     }
 
     private ExamManagement.Exam findExam(long tenant, long examId, boolean lock) {

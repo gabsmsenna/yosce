@@ -1,12 +1,19 @@
 package br.com.easyosce.assessment;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
-import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -36,8 +43,21 @@ public class AssessmentService {
     record Acknowledgement(long revision) {}
     record FinalizedSummary(long stationId, long studentId, String stationTitle, String examTitle,
                             OffsetDateTime finalizedAt) {}
+    record OfflinePackDraft(long revision, Map<Integer, Integer> answers, String notes) {}
+    record OfflinePackStudent(Student student, String availability, OffsetDateTime finalizedAt,
+                              BigDecimal ownScore, String occurrenceKind, OfflinePackDraft ownDraft,
+                              List<Cohort> cohorts) {}
+    record OfflinePack(Station station, List<Criterion> criteria, List<OfflinePackStudent> students,
+                       OffsetDateTime preparedAt) {}
+    record OfflineSubmission(Long checklistId, Integer checklistVersion, Long baseRevision,
+                             List<UUID> pendingOperationIds, Map<Integer, Integer> answers,
+                             String notes, OffsetDateTime clientFinalizedAt) {}
     record View(Station station, Student student, List<Criterion> criteria, Map<Integer, Integer> answers,
                 OffsetDateTime finalizedAt, BigDecimal score, long revision, String notes) {}
+    private record StationExam(Station station, long examId) {}
+    private record OfflineReceipt(UUID accountId, long examinerId, long checklistId, String contentHash,
+                                  long appliedRevision, OffsetDateTime clientFinalizedAt,
+                                  OffsetDateTime finalizedAt, BigDecimal score) {}
 
     List<Station> stations(long tenant, long examiner) {
         return db.sql(STATION_DETAILS + """
@@ -171,18 +191,256 @@ public class AssessmentService {
         return start(tenant, examiner, stationId, studentId, true);
     }
 
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public OfflinePack offlinePack(long tenant, long examiner, long stationId) {
+        Station station = station(tenant, examiner, stationId);
+        requireOpen(station);
+        List<Criterion> criteria = criteriaWithOptions(tenant, station.checklistId());
+
+        Map<Long, List<Cohort>> cohorts = new LinkedHashMap<>();
+        db.sql("""
+            select m.student_id, c.id, c.name
+            from cohort_student m
+            join cohort c on (c.tenant_id, c.id) = (m.tenant_id, m.cohort_id)
+            where m.tenant_id = ? and exists (
+                select 1 from station_student ss
+                where ss.tenant_id = m.tenant_id and ss.station_id = ? and ss.student_id = m.student_id
+            )
+            order by c.name, c.id
+            """).params(tenant, stationId).query((row, index) ->
+                new CohortMembership(row.getLong("student_id"), new Cohort(row.getLong("id"), row.getString("name"))))
+            .list().forEach(item -> cohorts.computeIfAbsent(item.studentId(), id -> new ArrayList<>()).add(item.cohort()));
+
+        Map<Long, Map<Integer, Integer>> ownDraftAnswers = new LinkedHashMap<>();
+        db.sql("""
+            select a.student_id, ans.position, ans.option_id
+            from assessment a
+            join assessment_answer ans
+                on (ans.tenant_id, ans.station_id, ans.student_id) = (a.tenant_id, a.station_id, a.student_id)
+            where a.tenant_id = ? and a.station_id = ? and a.examiner_id = ? and a.finalized_at is null
+            order by a.student_id, ans.position
+            """).params(tenant, stationId, examiner).query((row, index) -> {
+                ownDraftAnswers.computeIfAbsent(row.getLong("student_id"), id -> new LinkedHashMap<>())
+                    .put(row.getInt("position"), row.getInt("option_id"));
+                return 0;
+            }).list();
+
+        List<OfflinePackStudent> students = db.sql("""
+            select st.id, st.registration, st.name,
+                   a.examiner_id, a.finalized_at, a.score, a.revision, a.notes,
+                   o.kind as occurrence_kind
+            from station_student ss
+            join student st on (st.tenant_id, st.id) = (ss.tenant_id, ss.student_id)
+            left join assessment a
+                on (a.tenant_id, a.station_id, a.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            left join station_student_occurrence o
+                on (o.tenant_id, o.station_id, o.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            where ss.tenant_id = ? and ss.station_id = ?
+            order by st.name, st.registration, st.id
+            """).params(tenant, stationId).query((row, index) -> {
+                long studentId = row.getLong("id");
+                Student student = new Student(studentId, row.getString("registration"), row.getString("name"));
+                Long owner = row.getObject("examiner_id", Long.class);
+                OffsetDateTime finalizedAt = row.getObject("finalized_at", OffsetDateTime.class);
+                BigDecimal score = row.getBigDecimal("score");
+                Long revision = row.getObject("revision", Long.class);
+                String notes = row.getString("notes");
+                String occurrenceKind = row.getString("occurrence_kind");
+                List<Cohort> studentCohorts = cohorts.getOrDefault(studentId, List.of());
+
+                if (finalizedAt != null) {
+                    BigDecimal ownScore = owner != null && owner == examiner ? score : null;
+                    return new OfflinePackStudent(student, "FINALIZED", finalizedAt, ownScore, null, null, studentCohorts);
+                }
+                if (occurrenceKind != null) {
+                    return new OfflinePackStudent(student, "OCCURRENCE", null, null, occurrenceKind, null, studentCohorts);
+                }
+                if (owner != null && owner != examiner) {
+                    return new OfflinePackStudent(student, "OTHER_EXAMINER", null, null, null, null, studentCohorts);
+                }
+                if (owner != null) {
+                    OfflinePackDraft draft = new OfflinePackDraft(
+                        revision == null ? 0L : revision,
+                        ownDraftAnswers.getOrDefault(studentId, Map.of()),
+                        notes
+                    );
+                    return new OfflinePackStudent(student, "OWN_DRAFT", null, null, null, draft, studentCohorts);
+                }
+                return new OfflinePackStudent(student, "AVAILABLE", null, null, null, null, studentCohorts);
+            }).list();
+
+        OffsetDateTime preparedAt = db.sql("select current_timestamp").query(OffsetDateTime.class).single();
+        return new OfflinePack(station, criteria, students, preparedAt);
+    }
+
+    @Transactional
+    public View offlineSubmit(long tenant, UUID accountId, long examiner, long stationId, long studentId,
+                              UUID submissionId, OfflineSubmission input) {
+        if (submissionId == null || input == null) {
+            throw AssessmentFailure.invalid("Submissão offline inválida.");
+        }
+        if (input.checklistId() == null || input.checklistId() <= 0) {
+            throw AssessmentFailure.invalid("Checklist inválido.");
+        }
+        long baseRevision = input.baseRevision() == null ? 0L : input.baseRevision();
+        if (baseRevision < 0) {
+            throw AssessmentFailure.invalid("Revisão de base inválida.");
+        }
+        if (input.answers() == null || input.answers().isEmpty()) {
+            throw AssessmentFailure.invalid("Responda a todos os critérios antes de finalizar.");
+        }
+        for (var entry : input.answers().entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                throw AssessmentFailure.invalid("Respostas inválidas.");
+            }
+        }
+        Set<UUID> pendingOps = new HashSet<>();
+        if (input.pendingOperationIds() != null) {
+            for (UUID op : input.pendingOperationIds()) {
+                if (op == null) throw AssessmentFailure.invalid("Operação pendente inválida.");
+                pendingOps.add(op);
+            }
+        }
+        String cleanedNotes = cleanNotes(input.notes());
+        String contentHash = canonicalSubmissionHash(input.checklistId(), input.answers(), cleanedNotes);
+
+        StationExam stationExam = stationWithExam(tenant, examiner, stationId);
+        Optional<OfflineReceipt> existing = findOfflineReceipt(tenant, stationId, studentId, submissionId);
+        if (existing.isPresent()) {
+            return verifyOfflineReceipt(tenant, stationExam.station(), studentId, accountId, examiner, contentHash,
+                existing.get());
+        }
+
+        // Acquire shared exam lock first (serializes with closeExam/recordOccurrence), then per-assessment lock
+        // (serializes concurrent first-time submissions for the same student without multi-index conflict races).
+        db.sql("select pg_advisory_xact_lock_shared(hashtextextended('osce-exam:' || ? || ':' || ?, 0))")
+            .params(tenant, stationExam.examId()).query().singleValue();
+        db.sql("select pg_advisory_xact_lock(hashtextextended('osce-assessment:' || ? || ':' || ? || ':' || ?, 0))")
+            .params(tenant, stationId, studentId).query().singleValue();
+        String lockedExamStatus = db.sql("select status from exam where tenant_id = ? and id = ?")
+            .params(tenant, stationExam.examId()).query(String.class).single();
+        Station station = new Station(stationExam.station().id(), stationExam.station().title(),
+            stationExam.station().examTitle(), lockedExamStatus, stationExam.station().checklistId(),
+            stationExam.station().version());
+
+        Optional<OfflineReceipt> afterLock = findOfflineReceipt(tenant, stationId, studentId, submissionId);
+        if (afterLock.isPresent()) {
+            return verifyOfflineReceipt(tenant, station, studentId, accountId, examiner, contentHash, afterLock.get());
+        }
+
+        requireOpen(station);
+        if (input.checklistId() != station.checklistId()
+            || (input.checklistVersion() != null && input.checklistVersion() != station.version())) {
+            throw AssessmentFailure.conflict("CHECKLIST_CHANGED",
+                "O checklist desta estação mudou. Recarregue antes de enviar.");
+        }
+        Student student = findEligibleStudent(tenant, stationId, studentId)
+            .orElseThrow(() -> AssessmentFailure.conflict("NOT_ELIGIBLE",
+                "Estudante não elegível para esta estação."));
+        boolean hasOccurrence = db.sql("""
+            select exists(select 1 from station_student_occurrence
+                where tenant_id = ? and station_id = ? and student_id = ?)
+            """).params(tenant, stationId, studentId).query(Boolean.class).single();
+        if (hasOccurrence) {
+            throw AssessmentFailure.conflict("OCCURRENCE_RECORDED",
+                "Há uma ocorrência registrada pela coordenação para este estudante nesta estação.");
+        }
+
+        db.sql("""
+            insert into assessment (tenant_id, station_id, student_id, examiner_id, checklist_id)
+            values (?, ?, ?, ?, ?) on conflict do nothing
+            """).params(tenant, stationId, studentId, examiner, station.checklistId()).update();
+        Submission current = db.sql("""
+            select examiner_id, finalized_at, score, revision, notes from assessment
+            where tenant_id = ? and station_id = ? and student_id = ? for update
+            """).params(tenant, stationId, studentId).query(Submission.class).single();
+
+        Optional<OfflineReceipt> underAssessmentLock = findOfflineReceipt(tenant, stationId, studentId, submissionId);
+        if (underAssessmentLock.isPresent()) {
+            return verifyOfflineReceipt(tenant, station, studentId, accountId, examiner, contentHash,
+                underAssessmentLock.get());
+        }
+        if (current.examinerId() != examiner) {
+            throw AssessmentFailure.conflict("OWNED_BY_OTHER", "Esta avaliação pertence a outro avaliador.");
+        }
+        if (current.finalizedAt() != null) {
+            throw AssessmentFailure.conflict("REVISION_CONFLICT", "Esta avaliação já foi finalizada.");
+        }
+        if (current.revision() < baseRevision) {
+            throw AssessmentFailure.conflict("REVISION_CONFLICT",
+                "O rascunho mudou em outro dispositivo. Confira as respostas antes de continuar.");
+        }
+        if (current.revision() > baseRevision) {
+            List<UUID> appliedOps = db.sql("""
+                select operation_id from assessment_draft_operation
+                where tenant_id = ? and station_id = ? and student_id = ?
+                  and applied_revision > ? and applied_revision <= ?
+                """).params(tenant, stationId, studentId, baseRevision, current.revision())
+                .query(UUID.class).list();
+            long expectedDelta = current.revision() - baseRevision;
+            if (appliedOps.size() != expectedDelta || !pendingOps.containsAll(appliedOps)) {
+                throw AssessmentFailure.conflict("REVISION_CONFLICT",
+                    "O rascunho mudou em outro dispositivo. Confira as respostas antes de continuar.");
+            }
+        }
+
+        List<Criterion> criteria = criteriaWithOptions(tenant, station.checklistId());
+        Set<Integer> validPositions = new HashSet<>();
+        for (Criterion criterion : criteria) {
+            validPositions.add(criterion.position());
+        }
+        for (Integer position : input.answers().keySet()) {
+            if (!validPositions.contains(position)) {
+                throw AssessmentFailure.invalid("Critério inválido para este checklist.");
+            }
+        }
+        BigDecimal score = StationScore.calculate(criteria, input.answers());
+
+        Map<Integer, Integer> finalAnswers = new LinkedHashMap<>();
+        for (Criterion criterion : criteria) {
+            int optionId = input.answers().get(criterion.position());
+            db.sql("""
+                insert into assessment_answer (tenant_id, station_id, student_id, checklist_id, position, option_id)
+                values (?, ?, ?, ?, ?, ?)
+                on conflict (tenant_id, station_id, student_id, position)
+                do update set option_id = excluded.option_id
+                """).params(tenant, stationId, studentId, station.checklistId(), criterion.position(), optionId).update();
+            finalAnswers.put(criterion.position(), optionId);
+        }
+        Submission finalRecord = db.sql("""
+            update assessment set score = ?, notes = ?, finalized_at = current_timestamp, revision = revision + 1
+            where tenant_id = ? and station_id = ? and student_id = ?
+            returning examiner_id, finalized_at, score, revision, notes
+            """).params(score, cleanedNotes, tenant, stationId, studentId).query(Submission.class).single();
+
+        db.sql("""
+            insert into assessment_offline_submission
+                (tenant_id, station_id, student_id, submission_id, account_id, examiner_id,
+                 checklist_id, content_hash, applied_revision, client_finalized_at, finalized_at, score)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """).params(tenant, stationId, studentId, submissionId, accountId, examiner,
+                station.checklistId(), contentHash, finalRecord.revision(), input.clientFinalizedAt(),
+                finalRecord.finalizedAt(), finalRecord.score()).update();
+
+        return new View(station, student, criteria, finalAnswers, finalRecord.finalizedAt(), finalRecord.score(),
+            finalRecord.revision(), finalRecord.notes());
+    }
+
     private View start(long tenant, long examiner, long stationId, long studentId, boolean sharedFinalized) {
         Station station = station(tenant, examiner, stationId);
         requireOpen(station);
         student(tenant, stationId, studentId);
         db.sql("""
             insert into assessment (tenant_id, station_id, student_id, examiner_id, checklist_id)
-            values (?, ?, ?, ?, ?) on conflict (tenant_id, station_id, student_id) do nothing
+            values (?, ?, ?, ?, ?) on conflict do nothing
             """).params(tenant, stationId, studentId, examiner, station.checklistId()).update();
         Optional<Submission> owned = findSubmission(tenant, examiner, stationId, studentId, true);
         if (owned.isPresent()) return view(tenant, station, studentId, owned.get());
-        if (sharedFinalized) return readAuthenticated(tenant, examiner, stationId, studentId);
-        throw AssessmentFailure.missing("Avaliação não encontrada.");
+        if (sharedFinalized) {
+            Optional<Submission> finalized = findFinalizedSubmission(tenant, stationId, studentId);
+            if (finalized.isPresent()) return view(tenant, station, studentId, finalized.get());
+        }
+        throw AssessmentFailure.conflict("OWNED_BY_OTHER", "Esta avaliação já está em andamento com outro avaliador.");
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
@@ -328,13 +586,101 @@ public class AssessmentService {
             .orElseThrow(() -> AssessmentFailure.missing("Estação não encontrada."));
     }
 
-    private Student student(long tenant, long station, long id) {
+    private StationExam stationWithExam(long tenant, long examiner, long id) {
+        return db.sql("""
+            select s.id, s.title, e.title as exam_title, e.status, s.checklist_id, c.version, s.exam_id
+            from station s
+            join exam e on (e.tenant_id, e.id) = (s.tenant_id, s.exam_id)
+            join checklist_version c on (c.tenant_id, c.id) = (s.tenant_id, s.checklist_id)
+            join station_examiner a on (a.tenant_id, a.station_id) = (s.tenant_id, s.id)
+            where s.tenant_id = ? and a.examiner_id = ? and s.id = ?
+            """).params(tenant, examiner, id).query((rs, row) -> new StationExam(
+                new Station(rs.getLong("id"), rs.getString("title"), rs.getString("exam_title"),
+                    rs.getString("status"), rs.getLong("checklist_id"), rs.getInt("version")),
+                rs.getLong("exam_id")
+            )).optional().orElseThrow(() -> AssessmentFailure.missing("Estação não encontrada."));
+    }
+
+    private Optional<Student> findEligibleStudent(long tenant, long station, long id) {
         return db.sql("""
             select s.id, s.registration, s.name from student s
             join station_student a on (a.tenant_id, a.student_id) = (s.tenant_id, s.id)
             where s.tenant_id = ? and a.station_id = ? and s.id = ?
-            """).params(tenant, station, id).query(Student.class).optional()
+            """).params(tenant, station, id).query(Student.class).optional();
+    }
+
+    private Student student(long tenant, long station, long id) {
+        return findEligibleStudent(tenant, station, id)
             .orElseThrow(() -> AssessmentFailure.missing("Estudante não elegível para esta estação."));
+    }
+
+    private Optional<Submission> findFinalizedSubmission(long tenant, long station, long student) {
+        return db.sql("""
+            select examiner_id, finalized_at, score, revision, notes from assessment
+            where tenant_id = ? and station_id = ? and student_id = ? and finalized_at is not null
+            """).params(tenant, station, student).query(Submission.class).optional();
+    }
+
+    private Optional<OfflineReceipt> findOfflineReceipt(long tenant, long station, long student, UUID submissionId) {
+        return db.sql("""
+            select account_id, examiner_id, checklist_id, content_hash, applied_revision,
+                   client_finalized_at, finalized_at, score
+            from assessment_offline_submission
+            where tenant_id = ? and station_id = ? and student_id = ? and submission_id = ?
+            """).params(tenant, station, student, submissionId).query(OfflineReceipt.class).optional();
+    }
+
+    private View verifyOfflineReceipt(long tenant, Station station, long studentId, UUID accountId, long examiner,
+                                      String contentHash, OfflineReceipt receipt) {
+        if (!receipt.accountId().equals(accountId) || receipt.examinerId() != examiner) {
+            throw AssessmentFailure.conflict("OWNED_BY_OTHER", "Esta avaliação pertence a outro avaliador.");
+        }
+        if (!receipt.contentHash().equals(contentHash)) {
+            throw AssessmentFailure.conflict("REVISION_CONFLICT",
+                "Essa entrega offline já foi usada com outro conteúdo.");
+        }
+        Submission committed = findSubmission(tenant, examiner, station.id(), studentId, false)
+            .orElseThrow(() -> AssessmentFailure.missing("Avaliação não encontrada."));
+        return view(tenant, station, studentId, committed);
+    }
+
+    private static String canonicalSubmissionHash(long checklistId, Map<Integer, Integer> answers, String cleanedNotes) {
+        Map<Integer, Integer> sorted = new TreeMap<>(answers);
+        StringBuilder canonical = new StringBuilder();
+        canonical.append("checklist=").append(checklistId).append(";answers=");
+        for (var entry : sorted.entrySet()) {
+            canonical.append(entry.getKey()).append('=').append(entry.getValue()).append(',');
+        }
+        if (cleanedNotes == null) {
+            canonical.append(";notes=null");
+        } else {
+            canonical.append(";notes=").append(cleanedNotes.length()).append(':').append(cleanedNotes);
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("SHA-256 indisponível.", failure);
+        }
+    }
+
+    private List<Criterion> criteriaWithOptions(long tenant, long checklistId) {
+        Map<Integer, List<Option>> optionsByPosition = new LinkedHashMap<>();
+        db.sql("""
+            select position, option_id as id, label, points from criterion_option
+            where tenant_id = ? and checklist_id = ? order by position, option_id
+            """).params(tenant, checklistId).query((rs, row) -> {
+                optionsByPosition.computeIfAbsent(rs.getInt("position"), p -> new ArrayList<>())
+                    .add(new Option(rs.getInt("id"), rs.getString("label"), rs.getBigDecimal("points")));
+                return 0;
+            }).list();
+        return db.sql("""
+            select position, label from criterion where tenant_id = ? and checklist_id = ? order by position
+            """).params(tenant, checklistId).query((rs, row) -> {
+                int pos = rs.getInt("position");
+                return new Criterion(pos, rs.getString("label"), optionsByPosition.getOrDefault(pos, List.of()));
+            }).list();
     }
 
     private Submission submission(long tenant, long examiner, long station, long student, boolean lock) {
@@ -352,16 +698,7 @@ public class AssessmentService {
     }
 
     private View view(long tenant, Station station, long studentId, Submission submission) {
-        List<Criterion> criteria = db.sql("""
-            select position, label from criterion where tenant_id = ? and checklist_id = ? order by position
-            """).params(tenant, station.checklistId()).query((rs, row) ->
-                new Criterion(rs.getInt("position"), rs.getString("label"), List.of())).list();
-        List<Criterion> withOptions = criteria.stream().map(criterion -> new Criterion(
-            criterion.position(), criterion.label(), db.sql("""
-                select option_id as id, label, points from criterion_option
-                where tenant_id = ? and checklist_id = ? and position = ? order by option_id
-                """).params(tenant, station.checklistId(), criterion.position()).query(Option.class).list()
-        )).toList();
+        List<Criterion> withOptions = criteriaWithOptions(tenant, station.checklistId());
         Map<Integer, Integer> answers = new LinkedHashMap<>();
         db.sql("""
             select position, option_id from assessment_answer
@@ -375,19 +712,20 @@ public class AssessmentService {
 
     private static void requireOpen(Station station) {
         if (!station.status().equals("OPEN")) {
-            throw AssessmentFailure.conflict("A prova não está aberta.");
+            throw AssessmentFailure.conflict("EXAM_NOT_OPEN", "A prova não está aberta.");
         }
     }
 
     private static void requireRevision(Submission submission, Long revision) {
         if (revision != null && revision != submission.revision()) {
-            throw AssessmentFailure.conflict("O rascunho mudou em outro dispositivo. Confira as respostas antes de continuar.");
+            throw AssessmentFailure.conflict("REVISION_CONFLICT",
+                "O rascunho mudou em outro dispositivo. Confira as respostas antes de continuar.");
         }
     }
 
     private static void requireDraft(Submission submission) {
         if (submission.finalizedAt() != null) {
-            throw AssessmentFailure.conflict("Esta avaliação já foi finalizada.");
+            throw AssessmentFailure.conflict("REVISION_CONFLICT", "Esta avaliação já foi finalizada.");
         }
     }
 }
