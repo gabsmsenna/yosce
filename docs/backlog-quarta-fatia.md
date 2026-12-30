@@ -11,7 +11,12 @@ O avaliador abre um checklist com conexão, responde durante uma queda e retoma 
 
 O rascunho é separado por conta, instituição, estação e estudante. O IndexedDB guarda a cópia e a fila cifradas com uma chave não exportável do navegador. Essa proteção é local ao perfil do navegador. A cópia offline fica acessível por até 30 minutos a partir da preparação online. Os dados locais são elegíveis para limpeza após 24 horas e deixam de ser usados após esse prazo. A limpeza física ocorre ao acessar o armazenamento na próxima preparação. Logout e troca de conta encerram o acesso à cópia offline. A sincronização exige sessão válida da conta proprietária.
 
-O escopo cobre o fluxo de RF-25–28 nesta demonstração. Uma intenção de finalização enquanto offline, prevista no [SAD](sad.md#5-aplicação-da-prova-e-recuperação-de-rede), fica para evolução posterior. Nesta fatia o botão aguarda a reconexão. Fechamento da prova, importação em lote, Cognito e QR Code continuam no backlog.
+O escopo original cobriu o fluxo de RF-25–28 (retomada de rascunho único offline). No **KAN-23**, o fluxo offline foi evoluído para suportar avaliação e conclusão sequencial de múltiplos estudantes da mesma estação sem internet:
+- Download automático do pacote da estação aberta (`GET /offline-pack`) ao entrar na estação com internet, com selo *"Pronta para uso offline"*.
+- IndexedDB v2 cifrado com migração transparente da v1 (preservando filas pendentes), janela offline de **2 horas** (renovada ao reconectar) e proteção permanente contra limpeza automática de fichas pendentes ou em conflito.
+- Finalização offline como intenção imutável com UUID (somente leitura até confirmação), exigência de concluir ou descartar rascunho em edição antes de trocar de estudante offline, persistência local de observações e confirmação explícita no logout com pendências em tablet compartilhado.
+- Sincronização sequencial por ficha via `PUT /offline-submissions/{submission}` (entrega transacional única idempotente com códigos `409` distinguíveis, reconciliação híbrida via `pendingOperationIds` e isolamento de conflitos preservados para conferência com a coordenação).
+- Reabertura excepcional de prova encerrada permanece fora de escopo (contingência pela coordenação com consulta à ficha preservada no aparelho).
 
 ## Ensaio de aceite
 

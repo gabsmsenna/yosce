@@ -24,6 +24,7 @@ export type HeaderConnection = {
   connected?: boolean
   serverUnavailable?: boolean
   offlineDraft?: boolean
+  pendingOfflineCount?: number
   onRetry?: () => void
 }
 
@@ -145,9 +146,11 @@ export function AppHeader(props: AppHeaderProps) {
           </>}
         >
           <p className="text-[15px] text-muted-foreground">
-            {connection?.offlineDraft
-              ? 'Confira se suas respostas foram sincronizadas antes de sair. Você precisará entrar novamente.'
-              : 'Você precisará entrar novamente para continuar.'}
+            {connection?.pendingOfflineCount
+              ? `Há ${connection.pendingOfflineCount} ${connection.pendingOfflineCount === 1 ? 'avaliação pendente ou em conflito' : 'avaliações pendentes ou em conflito'} neste dispositivo. Se você sair agora, elas continuarão salvas e cifradas neste aparelho (invisíveis para outras contas) e serão enviadas automaticamente quando você entrar novamente.`
+              : connection?.offlineDraft
+                ? 'Confira se suas respostas foram sincronizadas antes de sair. Você precisará entrar novamente.'
+                : 'Você precisará entrar novamente para continuar.'}
           </p>
         </ConfirmDialog>
       )}

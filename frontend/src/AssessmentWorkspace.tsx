@@ -230,12 +230,13 @@ export function AssessmentWorkspace({
   )
 }
 
-export function EvaluationReview({ assessment, summary, notes, busy, blocked, onCancel, onSubmit, error }: {
+export function EvaluationReview({ assessment, summary, notes, busy, blocked, offline = false, onCancel, onSubmit, error }: {
   assessment: Assessment
   summary: ReturnType<typeof evaluationSummary>
   notes: string
   busy: boolean
   blocked: boolean
+  offline?: boolean
   onCancel: () => void
   onSubmit: () => void
   error: string
@@ -278,15 +279,58 @@ export function EvaluationReview({ assessment, summary, notes, busy, blocked, on
           <p className="rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap wrap-anywhere">{notes.trim()}</p>
         </div>
       )}
-      <p className="text-sm text-muted-foreground">Após a confirmação, a avaliação ficará disponível apenas para consulta.</p>
+      <p className="text-sm text-muted-foreground">
+        {offline
+          ? 'Sem conexão: a avaliação será salva neste dispositivo como pendente de envio, ficará somente leitura e será enviada automaticamente ao reconectar.'
+          : 'Após a confirmação, a avaliação ficará disponível apenas para consulta.'}
+      </p>
       {error && <p role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">{error}</p>}
     </ConfirmDialog>
   )
 }
 
+export type PickerStudentStatus =
+  | 'current'
+  | 'available'
+  | 'editing'
+  | 'pending'
+  | 'confirmed'
+  | 'conflict'
+  | 'other_examiner'
+  | 'occurrence'
+
+export type PickerStudent = DashboardStudent & {
+  pickerStatus?: PickerStudentStatus
+  occurrenceKind?: 'ABSENT' | 'CANCELLED' | null
+}
+
+function pickerBadge(item: PickerStudent, isCurrent: boolean): { label: string; variant: 'default' | 'secondary' | 'success' | 'warning' | 'destructive' | 'outline'; blocked: boolean } {
+  if (isCurrent) return { label: 'Atual', variant: 'secondary', blocked: true }
+  switch (item.pickerStatus) {
+    case 'pending':
+      return { label: 'Pendente de envio', variant: 'warning', blocked: false }
+    case 'conflict':
+      return { label: 'Conflito', variant: 'destructive', blocked: false }
+    case 'confirmed':
+      return { label: 'Confirmada', variant: 'success', blocked: false }
+    case 'editing':
+      return { label: 'Em edição', variant: 'warning', blocked: false }
+    case 'other_examiner':
+      return { label: 'Outro avaliador', variant: 'outline', blocked: true }
+    case 'occurrence':
+      return { label: item.occurrenceKind === 'CANCELLED' ? 'Cancelado' : 'Ausente', variant: 'outline', blocked: true }
+    case 'available':
+      return { label: 'Disponível', variant: 'secondary', blocked: false }
+    default:
+      if (item.finalizedAt) return { label: 'Finalizada', variant: 'success', blocked: false }
+      if (item.ownDraft) return { label: 'Em andamento', variant: 'warning', blocked: false }
+      return { label: 'Pendente', variant: 'secondary', blocked: false }
+  }
+}
+
 export function EvaluationStudentPicker({ current, roster, notice, loading, canOpen, closed, error, onClose, onRetry, onOpen }: {
   current: number
-  roster?: DashboardStudent[]
+  roster?: PickerStudent[]
   notice?: string
   loading: boolean
   canOpen: boolean
@@ -294,13 +338,16 @@ export function EvaluationStudentPicker({ current, roster, notice, loading, canO
   error: string
   onClose: () => void
   onRetry: () => void
-  onOpen: (item: DashboardStudent) => void
+  onOpen: (item: PickerStudent) => void
 }) {
-  const [target, setTarget] = useState<DashboardStudent>()
+  const [target, setTarget] = useState<PickerStudent>()
+  const targetIsReadOnly = Boolean(
+    target && (target.finalizedAt || target.pickerStatus === 'confirmed' || target.pickerStatus === 'pending' || target.pickerStatus === 'conflict'),
+  )
   return (
     <ConfirmDialog title="Selecionar estudante" onClose={onClose} actions={<>
       <Button autoFocus variant="outline" onClick={onClose}>Voltar ao checklist</Button>
-      {target && <Button disabled={loading || !canOpen} onClick={() => onOpen(target)}>{target.finalizedAt ? 'Revisar avaliação' : 'Abrir avaliação'}</Button>}
+      {target && <Button disabled={loading || !canOpen} onClick={() => onOpen(target)}>{targetIsReadOnly ? 'Revisar avaliação' : 'Abrir avaliação'}</Button>}
     </>}>
       {notice && <p role="status" className="rounded-lg bg-success-soft p-3 text-sm text-success">{notice}</p>}
       {error && <p role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">{error}</p>}
@@ -309,22 +356,25 @@ export function EvaluationStudentPicker({ current, roster, notice, loading, canO
       {roster && !roster.length && <p className="text-sm text-muted-foreground">Nenhum estudante disponível para esta estação.</p>}
       {Boolean(roster?.length) && (
         <ul aria-label="Estudantes da estação" className="divide-y rounded-lg border">
-          {roster?.map(item => (
-            <li key={item.student.id}>
-              <button
-                type="button"
-                disabled={item.student.id === current || (closed && !item.finalizedAt) || loading}
-                aria-pressed={target?.student.id === item.student.id}
-                onClick={() => setTarget(item)}
-                className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted focus-visible:-outline-offset-2 aria-pressed:bg-accent disabled:text-muted-foreground"
-              >
-                <span className="min-w-0 text-sm font-medium wrap-anywhere">{item.student.name} <span className="block text-xs text-muted-foreground">{item.student.registration}</span></span>
-                <Badge variant={item.finalizedAt ? 'success' : item.ownDraft ? 'warning' : 'secondary'}>
-                  {item.student.id === current ? 'Atual' : item.finalizedAt ? 'Finalizada' : item.ownDraft ? 'Em andamento' : 'Pendente'}
-                </Badge>
-              </button>
-            </li>
-          ))}
+          {roster?.map(item => {
+            const isCurrent = item.student.id === current
+            const meta = pickerBadge(item, isCurrent)
+            const disabled = isCurrent || meta.blocked || (closed && !item.finalizedAt && item.pickerStatus !== 'confirmed' && item.pickerStatus !== 'conflict' && item.pickerStatus !== 'pending') || loading
+            return (
+              <li key={item.student.id}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={target?.student.id === item.student.id}
+                  onClick={() => setTarget(item)}
+                  className="flex min-h-12 w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left hover:bg-muted focus-visible:-outline-offset-2 aria-pressed:bg-accent disabled:text-muted-foreground"
+                >
+                  <span className="min-w-0 text-sm font-medium wrap-anywhere">{item.student.name} <span className="block text-xs text-muted-foreground">{item.student.registration}</span></span>
+                  <Badge variant={meta.variant}>{meta.label}</Badge>
+                </button>
+              </li>
+            )
+          })}
         </ul>
       )}
     </ConfirmDialog>
