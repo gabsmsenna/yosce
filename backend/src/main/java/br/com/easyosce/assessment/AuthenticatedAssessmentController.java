@@ -46,6 +46,12 @@ class AuthenticatedAssessmentController {
         return access.within(jwt, tenant, examiner -> assessments.eligibleStudents(tenant, examiner, station));
     }
 
+    @GetMapping(STATIONS + "/{station}/offline-pack")
+    AssessmentService.OfflinePack offlinePack(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                              @PathVariable long station) {
+        return access.withinSnapshot(jwt, tenant, examiner -> assessments.offlinePack(tenant, examiner, station));
+    }
+
     @PostMapping("/{tenant}/finalized-assessments/search")
     List<AssessmentService.FinalizedSummary> finalized(@AuthenticationPrincipal Jwt jwt,
                                                       @PathVariable long tenant,
@@ -116,12 +122,25 @@ class AuthenticatedAssessmentController {
         return access.within(jwt, tenant, examiner -> assessments.finish(tenant, examiner, station, student, revision, notes));
     }
 
+    @PutMapping(ASSESSMENT + "/offline-submissions/{submission}")
+    AssessmentService.View offlineSubmit(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+                                         @PathVariable long station, @PathVariable long student,
+                                         @PathVariable UUID submission,
+                                         @RequestBody AssessmentService.OfflineSubmission body) {
+        return access.withinAccount(jwt, tenant, ctx ->
+            assessments.offlineSubmit(tenant, ctx.accountId(), ctx.examinerId(), station, student, submission, body));
+    }
+
     private AssessmentService.Student identify(long tenant, long examiner, long station, Identification identification) {
         return assessments.lookupCode(tenant, examiner, station, identification.code() == null ? "" : identification.code());
     }
 
     @ExceptionHandler(AssessmentFailure.class)
     ProblemDetail failure(AssessmentFailure failure) {
-        return ProblemDetail.forStatusAndDetail(failure.status, failure.getMessage());
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(failure.status, failure.getMessage());
+        if (failure.code != null) {
+            detail.setProperty("code", failure.code);
+        }
+        return detail;
     }
 }

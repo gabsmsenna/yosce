@@ -276,7 +276,8 @@ def check_shared_finalized():
         assert not student_in_dashboard(colleague)["ownDraft"]
         assert colleague.request(search, "POST", identification)[0] == []
         colleague.request(assessment, expected=404)
-        colleague.request(assessment, "PUT", identification, expected=404)
+        owned_problem, _ = colleague.request(assessment, "PUT", identification, expected=409)
+        assert owned_problem.get("code") == "OWNED_BY_OTHER", owned_problem
         for position in range(1, 4):
             author.request(f"{assessment}/answers/{position}", "PUT", {"optionId": 2})
         final, _ = author.request(assessment + "/finalization", "PUT")
@@ -307,6 +308,66 @@ def check_shared_finalized():
         colleague.session("logout", expected=204)
 
 
+def check_offline_submission():
+    client = Client()
+    client.session("login", {"email": "avaliador@example.test", "password": PASSWORD})
+    visitor = Client()
+    visitor.session("login", {"email": "visitante@example.test", "password": PASSWORD})
+    temp_id = 1_000_000_000 + secrets.randbelow(10**12)
+    code = f"OFFLINE-{temp_id}"
+    prefix = "/institutions/1/stations/1"
+    sql(f"""
+        begin;
+        insert into student (tenant_id, id, registration, name, identification_code)
+            values (1, {temp_id}, '{code}', 'Estudante offline', '{code}');
+        insert into station_student values (1, 1, {temp_id});
+        commit;
+    """)
+    try:
+        visitor.request(prefix + "/offline-pack", expected=404)
+        pack, _ = client.request(prefix + "/offline-pack")
+        assert pack["station"]["id"] == 1
+        assert len(pack["criteria"]) > 0
+        entry = next(item for item in pack["students"] if item["student"]["id"] == temp_id)
+        assert entry["availability"] == "AVAILABLE"
+        assert "identificationCode" not in entry["student"]
+        answers = {str(criterion["position"]): criterion["options"][0]["id"] for criterion in pack["criteria"]}
+        submission_id = str(uuid.uuid4())
+        sub_path = f"{prefix}/assessments/{temp_id}/offline-submissions/{submission_id}"
+        payload = {
+            "checklistId": pack["station"]["checklistId"],
+            "checklistVersion": pack["station"]["version"],
+            "baseRevision": 0,
+            "pendingOperationIds": [],
+            "answers": answers,
+            "notes": " Concluída offline ",
+            "clientFinalizedAt": "2026-12-29T18:00:00Z",
+        }
+        submitted, _ = client.request(sub_path, "PUT", payload)
+        assert submitted["finalizedAt"] is not None
+        assert submitted["notes"] == "Concluída offline"
+        assert submitted["score"] == 0
+        replayed, _ = client.request(sub_path, "PUT", payload)
+        assert replayed == submitted
+        mutated_answers = dict(answers)
+        mutated_answers[str(pack["criteria"][0]["position"])] = pack["criteria"][0]["options"][-1]["id"]
+        conflict, _ = client.request(sub_path, "PUT", {**payload, "answers": mutated_answers}, expected=409)
+        assert conflict.get("code") == "REVISION_CONFLICT", conflict
+        visitor.request(sub_path, "PUT", payload, expected=404)
+    finally:
+        sql(f"""
+            begin;
+            delete from assessment_offline_submission where tenant_id = 1 and student_id = {temp_id};
+            delete from assessment_answer where tenant_id = 1 and student_id = {temp_id};
+            delete from assessment where tenant_id = 1 and student_id = {temp_id};
+            delete from station_student where tenant_id = 1 and student_id = {temp_id};
+            delete from student where tenant_id = 1 and id = {temp_id};
+            commit;
+        """)
+        client.session("logout", expected=204)
+        visitor.session("logout", expected=204)
+
+
 def check_local_defaults():
     for role in ("avaliador", "coordenador"):
         client = Client()
@@ -334,6 +395,7 @@ def main():
     check_single_evaluator_institution()
     check_session()
     check_assessment()
+    check_offline_submission()
     check_shared_finalized()
     print("OK: sessão, isolamento, rascunho privado, autoria e consulta institucional de avaliações finalizadas.")
 

@@ -24,6 +24,7 @@ public class InstitutionAccess {
     }
 
     public record Institution(long id, String name, boolean canEvaluate, boolean canCoordinate) {}
+    public record EvaluatorContext(UUID accountId, long examinerId) {}
     private record Membership(long tenantId, boolean canEvaluate, boolean canCoordinate) {}
 
     @Transactional(readOnly = true)
@@ -65,22 +66,27 @@ public class InstitutionAccess {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public <T> T withinSnapshot(Jwt jwt, long tenant, LongFunction<T> work) {
-        return withEvaluator(jwt, tenant, work);
+        return withEvaluator(jwt, tenant, ctx -> work.apply(ctx.examinerId()));
     }
 
     @Transactional
     public <T> T within(Jwt jwt, long tenant, LongFunction<T> work) {
+        return withEvaluator(jwt, tenant, ctx -> work.apply(ctx.examinerId()));
+    }
+
+    @Transactional
+    public <T> T withinAccount(Jwt jwt, long tenant, Function<EvaluatorContext, T> work) {
         return withEvaluator(jwt, tenant, work);
     }
 
-    private <T> T withEvaluator(Jwt jwt, long tenant, LongFunction<T> work) {
+    private <T> T withEvaluator(Jwt jwt, long tenant, Function<EvaluatorContext, T> work) {
         UUID account = requireSession(jwt);
         long examiner = db.sql("""
             select examiner_id from evaluator_membership where account_id = ? and tenant_id = ? and active
             """).params(account, tenant).query(Long.class).optional()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Instituição indisponível."));
         applyTenant(tenant);
-        return work.apply(examiner);
+        return work.apply(new EvaluatorContext(account, examiner));
     }
 
     private UUID requireSession(Jwt jwt) {
