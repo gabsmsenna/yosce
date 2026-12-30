@@ -7,26 +7,90 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CloudCheck,
+  CloudUpload,
   Loader2,
   Lock,
   RefreshCw,
   Search,
+  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react'
 import { assessmentPath, demoRequest, institutionRequest } from './api'
-import type { ApiRequest, Assessment, DashboardStation, DashboardStudent, Station, Student } from './api'
-import { HttpError, activeAccount, currentAccountEmail, endedEvent, lastAccount, login, logout, refresh, signedRequest, unavailable } from './session'
+import type {
+  ApiRequest,
+  Assessment,
+  DashboardStation,
+  DashboardStudent,
+  OfflinePack,
+  OfflineSubmissionPayload,
+  Station,
+  Student,
+} from './api'
 import {
-  clearLease, displayDraft, enqueue, finalizeDraft, forgetDraft, LocalDraftChanged, offlineEnabled,
-  pendingDraft, prepareDraft, prepareShell, restoreDraft, syncDraft,
+  HttpError,
+  activeAccount,
+  currentAccountEmail,
+  endedEvent,
+  lastAccount,
+  login,
+  logout,
+  refresh,
+  signedRequest,
+  unavailable,
+} from './session'
+import {
+  LocalDraftChanged,
+  clearAllLeases,
+  clearLease,
+  commitOfflineFinalization,
+  countAccountPending,
+  discardConflictRecord,
+  discardEditingDraft,
+  displayDraft,
+  displayRecord,
+  drainPendingSubmissions,
+  enqueue,
+  finalizeDraft,
+  forgetDraft,
+  getStationLease,
+  isPendingOrDirty,
+  listAccountAssessments,
+  loadLocalAssessment,
+  loadStationPack,
+  offlineEnabled,
+  openLocalAssessment,
+  pendingDraft,
+  prepareDraft,
+  prepareShell,
+  restoreOfflineSession,
+  saveLocalAnswer,
+  saveLocalNotes,
+  saveStationPack,
+  setActiveStationStudent,
+  syncDraft,
 } from './offlineDraft'
-import type { DraftScope, PreparedDraft } from './offlineDraft'
+import type {
+  DraftScope,
+  LocalAssessmentRecord,
+  PreparedDraft,
+  RestoredOfflineSession,
+  StationLease,
+  StationPackRecord,
+} from './offlineDraft'
 import Management from './Management'
 import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashboard'
 import type { ExaminerSection } from './ExaminerDashboard'
 import { ConfirmDialog } from './ConfirmDialog'
-import { AssessmentWorkspace, EvaluationReview, EvaluationStudentPicker, evaluationSummary } from './AssessmentWorkspace'
+import {
+  AssessmentWorkspace,
+  EvaluationReview,
+  EvaluationStudentPicker,
+  evaluationSummary,
+  type PickerStudent,
+  type PickerStudentStatus,
+} from './AssessmentWorkspace'
 import { AppShell } from './components/AppShell'
 import { AppHeader, type AppMenu, type HeaderConnection, type HeaderSettings } from './components/AppHeader'
 import { resolveConnectionState } from './components/ConnectionStatus'
@@ -51,7 +115,75 @@ type FinalizedAssessment = {
   finalizedAt: string
 }
 const finalizedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+const preparedTime = new Intl.DateTimeFormat('pt-BR', { timeStyle: 'short' })
 const savingAnswer = 'Salvando resposta…'
+
+function conflictTitle(code?: string) {
+  switch (code) {
+    case 'EXAM_NOT_OPEN':
+      return 'Prova encerrada antes do envio'
+    case 'OWNED_BY_OTHER':
+      return 'Avaliação registrada por outro avaliador'
+    case 'OCCURRENCE_RECORDED':
+      return 'Ocorrência registrada pela coordenação'
+    case 'REVISION_CONFLICT':
+      return 'Conflito de revisão ou entrega divergente'
+    case 'NOT_ELIGIBLE':
+      return 'Estudante não elegível para esta estação'
+    case 'CHECKLIST_CHANGED':
+      return 'Checklist da estação foi alterado'
+    default:
+      return 'Conflito de sincronização'
+  }
+}
+
+function mergeRosterWithLocal(
+  stationId: number,
+  localRecords: LocalAssessmentRecord[],
+  serverStudents?: DashboardStudent[],
+  pack?: OfflinePack,
+): PickerStudent[] {
+  const localByStudent = new Map<number, LocalAssessmentRecord>()
+  for (const record of localRecords) {
+    if (record.stationId === stationId) localByStudent.set(record.studentId, record)
+  }
+  const packByStudent = new Map(pack?.students.map(item => [item.student.id, item]) ?? [])
+
+  const baseList: DashboardStudent[] = serverStudents
+    ?? pack?.students.map(item => ({
+      student: item.student,
+      finalizedAt: item.finalizedAt,
+      ownDraft: item.availability === 'OWN_DRAFT',
+      ownScore: item.ownScore,
+      cohorts: item.cohorts,
+    }))
+    ?? []
+
+  return baseList.map(item => {
+    const local = localByStudent.get(item.student.id)
+    const packEntry = packByStudent.get(item.student.id)
+    let pickerStatus: PickerStudentStatus = 'available'
+    if (local?.syncState === 'pending') {
+      pickerStatus = 'pending'
+    } else if (local?.syncState === 'conflict') {
+      pickerStatus = 'conflict'
+    } else if (item.finalizedAt || local?.syncState === 'confirmed' || packEntry?.availability === 'FINALIZED') {
+      pickerStatus = 'confirmed'
+    } else if (packEntry?.availability === 'OCCURRENCE') {
+      pickerStatus = 'occurrence'
+    } else if (packEntry?.availability === 'OTHER_EXAMINER') {
+      pickerStatus = 'other_examiner'
+    } else if (item.ownDraft || (local?.syncState === 'editing' && (local.queue.length > 0 || local.notesDirty || Object.keys(local.server.answers).length > 0))) {
+      pickerStatus = 'editing'
+    }
+    return {
+      ...item,
+      finalizedAt: item.finalizedAt ?? (local?.syncState === 'confirmed' ? local.server.finalizedAt : null),
+      pickerStatus,
+      occurrenceKind: packEntry?.occurrenceKind ?? null,
+    }
+  })
+}
 
 function AssessmentApp({
   request,
@@ -59,47 +191,94 @@ function AssessmentApp({
   header,
   onSessionEnded,
   scope,
-  offlineStart,
+  offlineSession,
 }: {
   request: ApiRequest
   tenant?: number
   header: (busy: boolean, menu: AppMenu, connection: HeaderConnection) => React.ReactNode
   onSessionEnded?: (message: string) => void
   scope?: DraftScope
-  offlineStart?: PreparedDraft
+  offlineSession?: RestoredOfflineSession
 }) {
+  const initialRecord = offlineSession?.activeRecord
+  const initialPrepared: PreparedDraft | undefined = initialRecord && offlineSession
+    ? {
+        lease: { ...offlineSession.lease, student: initialRecord.studentId },
+        data: { server: initialRecord.server, queue: initialRecord.queue },
+      }
+    : undefined
+
   const [dashboard, setDashboard] = useState<DashboardStation[]>()
   const [section, setSection] = useState<ExaminerSection>('stations')
-  const [station, setStation] = useState<Station>()
+  const [station, setStation] = useState<Station | undefined>(() =>
+    !initialRecord && offlineSession?.pack ? offlineSession.pack.pack.station : undefined,
+  )
   const [selection, setSelection] = useState<{ student: Student; code?: string }>()
-  const [eligible, setEligible] = useState<Student[]>()
+  const [eligible, setEligible] = useState<Student[] | undefined>(() =>
+    !initialRecord && offlineSession?.pack ? offlineSession.pack.pack.students.map(s => s.student) : undefined,
+  )
   const [studentFilter, setStudentFilter] = useState('')
   const [registration, setRegistration] = useState('')
-  const [assessment, setAssessment] = useState<Assessment | undefined>(() => offlineStart && displayDraft(offlineStart.data))
-  const [prepared, setPrepared] = useState<PreparedDraft | undefined>(offlineStart)
+  const [assessment, setAssessment] = useState<Assessment | undefined>(() =>
+    initialRecord ? displayRecord(initialRecord) : undefined,
+  )
+  const [activeRecord, setActiveRecord] = useState<LocalAssessmentRecord | undefined>(initialRecord)
+  const [prepared, setPrepared] = useState<PreparedDraft | undefined>(initialPrepared)
+  const [stationPack, setStationPack] = useState<StationPackRecord | undefined>(offlineSession?.pack)
+  const [stationLease, setStationLease] = useState<StationLease | undefined>(offlineSession?.lease)
+  const [localRecords, setLocalRecords] = useState<LocalAssessmentRecord[]>(offlineSession?.records ?? [])
   const [syncing, setSyncing] = useState(false)
-  const [syncError, setSyncError] = useState('')
-  const [conflict, setConflict] = useState(false)
+  const [draining, setDraining] = useState(false)
+  const [syncError, setSyncError] = useState(() => initialRecord?.conflict?.message ?? '')
+  const [drainError, setDrainError] = useState('')
+  const [conflict, setConflict] = useState(() => initialRecord?.syncState === 'conflict')
   const [discarding, setDiscarding] = useState(false)
+  const [discardingDraft, setDiscardingDraft] = useState(false)
+  const [discardingConflict, setDiscardingConflict] = useState(false)
   const [storageError, setStorageError] = useState('')
   const [connected, setConnected] = useState(navigator.onLine)
   const [apiUnavailable, setApiUnavailable] = useState(false)
-  const [expired, setExpired] = useState(false)
+  const [expired, setExpired] = useState(() => Boolean(offlineSession?.expired))
   const syncInFlight = useRef(false)
-  const [pending, setPending] = useState('Carregando…')
+  const drainInFlight = useRef(false)
+  const activeAssessmentRef = useRef<{ stationId: number; studentId: number } | undefined>(
+    initialRecord ? { stationId: initialRecord.stationId, studentId: initialRecord.studentId } : undefined,
+  )
+  const [pending, setPending] = useState(offlineSession ? '' : 'Carregando…')
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
   const [consultationCode, setConsultationCode] = useState('')
   const [consultationResults, setConsultationResults] = useState<FinalizedAssessment[]>()
-  const [notesDraft, setNotesDraft] = useState('')
+  const [notesDraft, setNotesDraft] = useState(() => initialRecord?.notesDraft ?? '')
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [roster, setRoster] = useState<DashboardStudent[]>()
+  const [roster, setRoster] = useState<PickerStudent[]>()
   const [completionNotice, setCompletionNotice] = useState<string>()
 
   useEffect(() => {
-    setNotesDraft(assessment?.notes ?? '')
-  }, [assessment?.station.id, assessment?.student.id, assessment?.notes])
+    activeAssessmentRef.current = assessment
+      ? { stationId: assessment.station.id, studentId: assessment.student.id }
+      : undefined
+  }, [assessment?.station.id, assessment?.student.id])
+
+  useEffect(() => {
+    if (activeRecord) {
+      setNotesDraft(activeRecord.notesDraft)
+    } else {
+      setNotesDraft(assessment?.notes ?? '')
+    }
+  }, [assessment?.station.id, assessment?.student.id, assessment?.notes, activeRecord?.syncState])
+
+  async function refreshLocalRecords() {
+    if (!scope || !offlineEnabled) return []
+    try {
+      const records = await listAccountAssessments(scope.account, scope.tenant)
+      setLocalRecords(records)
+      return records
+    } catch {
+      return []
+    }
+  }
 
   async function run(label: string, work: () => Promise<void>, onFailure?: () => void) {
     setPending(label)
@@ -123,45 +302,185 @@ function AssessmentApp({
   function updatePrepared(next: PreparedDraft) {
     setPrepared(next)
     setAssessment(displayDraft(next.data))
+    setStationLease({
+      account: next.lease.account,
+      tenant: next.lease.tenant,
+      institution: next.lease.institution,
+      station: next.lease.station,
+      until: next.lease.until,
+      activeStudent: next.lease.student,
+    })
   }
 
-  async function adoptServer(view: Assessment) {
+  async function prepareStationOffline(stationId: number) {
+    if (!scope || !offlineEnabled || !navigator.onLine) return
+    try {
+      await prepareShell()
+      const pack = await request<OfflinePack>('/' + stationId + '/offline-pack')
+      const saved = await saveStationPack(scope, pack)
+      setStationPack(saved.packRecord)
+      setStationLease(saved.lease)
+      setExpired(false)
+      setStorageError('')
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) {
+        onSessionEnded?.(failure.message)
+      } else if (!(failure instanceof HttpError)) {
+        setStorageError('O modo offline não está disponível neste navegador. Continue com conexão para salvar.')
+      }
+    }
+  }
+
+  async function adoptServer(view: Assessment, discardCached = false) {
     setAssessment(view)
     if (!scope || !offlineEnabled) return
     try {
       if (view.finalizedAt || view.station.status !== 'OPEN') {
         const blocked = await pendingDraft(scope, view)
         if (blocked) {
+          const rec = await loadLocalAssessment(scope, view.station.id, view.student.id)
+          setActiveRecord(rec)
           updatePrepared(blocked)
           setConflict(true)
-          setSyncError('A avaliação no servidor já não aceita alterações. Confira as respostas locais.')
+          setSyncError(rec?.conflict?.message || 'A avaliação no servidor já não aceita alterações. Confira as respostas locais.')
+        } else {
+          setActiveRecord(undefined)
+          setPrepared(undefined)
         }
       } else {
         await prepareShell()
-        updatePrepared(await prepareDraft(scope, view))
+        const nextPrepared = await prepareDraft(scope, view, discardCached)
+        const rec = await loadLocalAssessment(scope, view.station.id, view.student.id)
+        setActiveRecord(rec)
+        if (rec?.syncState === 'pending' || rec?.syncState === 'conflict') {
+          setAssessment(displayRecord(rec))
+          setPrepared(undefined)
+          setConflict(rec.syncState === 'conflict')
+          setSyncError(rec.conflict?.message ?? '')
+        } else {
+          updatePrepared(nextPrepared)
+          setConflict(false)
+          setSyncError('')
+        }
+        if (!stationPack || stationPack.pack.station.id !== view.station.id) {
+          void prepareStationOffline(view.station.id)
+        }
       }
+      await refreshLocalRecords()
     } catch {
       setStorageError('O modo offline não está disponível neste navegador. Continue com conexão para salvar.')
     }
   }
 
+  async function drainAllPending(manual = false) {
+    if (!scope || !offlineEnabled || drainInFlight.current || !navigator.onLine) return
+    drainInFlight.current = true
+    setDraining(true)
+    if (manual) setDrainError('')
+    try {
+      const summary = await drainPendingSubmissions(
+        scope.account,
+        scope.tenant,
+        async (record) => {
+          const intent = record.finalIntent!
+          const payload: OfflineSubmissionPayload = {
+            checklistId: intent.checklistId,
+            checklistVersion: intent.checklistVersion,
+            baseRevision: intent.baseRevision,
+            pendingOperationIds: intent.pendingOperationIds,
+            answers: intent.answers,
+            notes: intent.notes,
+            clientFinalizedAt: intent.clientFinalizedAt,
+          }
+          return request<Assessment>(
+            assessmentPath(record.stationId, record.studentId) + '/offline-submissions/' + intent.submissionId,
+            'PUT',
+            payload,
+          )
+        },
+        (updated) => {
+          setLocalRecords(prev => {
+            const idx = prev.findIndex(r => r.stationId === updated.stationId && r.studentId === updated.studentId)
+            if (idx === -1) return [...prev, updated]
+            const copy = [...prev]
+            copy[idx] = updated
+            return copy
+          })
+          const open = activeAssessmentRef.current
+          if (open && open.stationId === updated.stationId && open.studentId === updated.studentId) {
+            setActiveRecord(updated)
+            setAssessment(displayRecord(updated))
+            setPrepared(undefined)
+            if (updated.syncState === 'conflict') {
+              setConflict(true)
+              setSyncError(updated.conflict?.message ?? 'Conflito ao enviar avaliação offline.')
+            } else if (updated.syncState === 'confirmed') {
+              setConflict(false)
+              setSyncError('')
+            }
+          }
+        },
+      )
+      await refreshLocalRecords()
+      if (summary.authEnded) {
+        onSessionEnded?.(summary.lastError ?? 'Sua sessão terminou. Entre novamente.')
+        return
+      }
+      if (summary.transientFailure) {
+        setApiUnavailable(true)
+        setDrainError(summary.lastError ?? 'Sem confirmação do servidor. Verifique a conexão e tente novamente.')
+      } else {
+        setDrainError('')
+        if (summary.confirmed > 0) setApiUnavailable(false)
+      }
+      if (summary.confirmed > 0 || summary.conflicts > 0) {
+        const packStationId = stationPack?.pack.station.id ?? station?.id ?? activeAssessmentRef.current?.stationId
+        if (packStationId && navigator.onLine) {
+          void prepareStationOffline(packStationId)
+        }
+        if (!activeAssessmentRef.current && navigator.onLine) {
+          void request<DashboardStation[]>('/dashboard').then(setDashboard).catch(() => {})
+        }
+      }
+    } finally {
+      drainInFlight.current = false
+      setDraining(false)
+    }
+  }
+
   useEffect(() => {
     void run('Carregando…', async () => {
-      if (offlineStart) return
+      if (offlineSession) {
+        await refreshLocalRecords()
+        return
+      }
+      await refreshLocalRecords()
       const params = new URLSearchParams(location.search)
       const stationId = Number(params.get('estacao'))
       const studentId = Number(params.get('estudante'))
       if (Number.isSafeInteger(stationId) && stationId > 0 && Number.isSafeInteger(studentId) && studentId > 0) {
         try {
           await adoptServer(await request<Assessment>(assessmentPath(stationId, studentId)))
+          void drainAllPending()
           return
         } catch (failure) {
           if (failure instanceof HttpError && [401, 403, 404].includes(failure.status)) {
             await clearLease().catch(() => {})
           } else if (scope && unavailable(failure)) {
-            const cached = await restoreDraft(params).catch(() => undefined)
-            if (cached?.lease.account === scope.account) {
-              updatePrepared(cached)
+            const cached = await restoreOfflineSession(params, scope.account).catch(() => undefined)
+            if (cached?.lease.account === scope.account && cached.activeRecord) {
+              setStationPack(cached.pack)
+              setStationLease(cached.lease)
+              setExpired(cached.expired)
+              setLocalRecords(cached.records)
+              setActiveRecord(cached.activeRecord)
+              setAssessment(displayRecord(cached.activeRecord))
+              if (cached.activeRecord.syncState === 'editing') {
+                setPrepared({
+                  lease: { ...cached.lease, student: cached.activeRecord.studentId },
+                  data: { server: cached.activeRecord.server, queue: cached.activeRecord.queue },
+                })
+              }
               return
             }
           }
@@ -169,11 +488,24 @@ function AssessmentApp({
         }
       }
       setDashboard(await request<DashboardStation[]>('/dashboard'))
+      void drainAllPending()
     })
   }, [])
 
   async function synchronize(retry = false) {
-    if (!prepared || syncInFlight.current || (conflict && !retry) || !navigator.onLine) return
+    if (!navigator.onLine) return
+    if (pendingRecords.length > 0) {
+      void drainAllPending(retry)
+    }
+    if (activeRecord?.syncState === 'editing' && !activeRecord.serverExists && assessment) {
+      if (expired || retry) {
+        await prepareStationOffline(assessment.station.id)
+      }
+      return
+    }
+    if (!prepared || activeRecord?.syncState !== 'editing' || !activeRecord.serverExists || syncInFlight.current || (conflict && !retry)) {
+      return
+    }
     const { lease } = prepared
     syncInFlight.current = true
     setSyncing(true)
@@ -183,6 +515,8 @@ function AssessmentApp({
     try {
       await syncDraft(lease, ({ id, ...change }) => request(path + '/draft-operations/' + id, 'PUT', change),
         data => updatePrepared({ lease, data }))
+      const refreshed = scope ? await loadLocalAssessment(scope, lease.station, lease.student) : undefined
+      if (refreshed) setActiveRecord(refreshed)
       if (Date.now() >= lease.until || (retry && remaining === 0)) {
         await adoptServer(await request<Assessment>(path))
         setExpired(false)
@@ -202,16 +536,36 @@ function AssessmentApp({
     }
   }
 
-  const remaining = prepared?.data.queue.length ?? 0
+  const pendingRecords = localRecords.filter(r => r.syncState === 'pending')
+  const conflictRecords = localRecords.filter(r => r.syncState === 'conflict')
+  const remaining = activeRecord?.syncState === 'editing' && activeRecord.serverExists
+    ? activeRecord.queue.length
+    : (prepared && activeRecord?.syncState === 'editing' ? prepared.data.queue.length : 0)
+  const activeLeaseUntil = stationLease?.until ?? prepared?.lease.until
+
   useEffect(() => {
-    const online = () => { setConnected(true); if (prepared) void synchronize() }
+    const online = () => {
+      setConnected(true)
+      void drainAllPending()
+      if (prepared || (activeRecord?.syncState === 'editing' && !activeRecord.serverExists)) {
+        void synchronize()
+      }
+    }
     const offline = () => setConnected(false)
     window.addEventListener('online', online)
     window.addEventListener('offline', offline)
     const tick = window.setInterval(() => {
-      if (prepared && Date.now() >= prepared.lease.until) setExpired(true)
-      if (prepared && (remaining || Date.now() >= prepared.lease.until) && navigator.onLine && !conflict) {
-        void synchronize()
+      const nowExpired = Boolean(activeLeaseUntil && Date.now() >= activeLeaseUntil)
+      if (nowExpired) setExpired(true)
+      if (navigator.onLine) {
+        if (pendingRecords.length > 0 && !drainInFlight.current && !drainError) {
+          void drainAllPending()
+        }
+        if (prepared && (remaining || nowExpired) && !conflict) {
+          void synchronize()
+        } else if (activeRecord?.syncState === 'editing' && !activeRecord.serverExists && (expired || nowExpired)) {
+          void synchronize()
+        }
       }
     }, 5000)
     return () => {
@@ -219,7 +573,7 @@ function AssessmentApp({
       window.removeEventListener('offline', offline)
       window.clearInterval(tick)
     }
-  }, [prepared?.lease, remaining, conflict])
+  }, [activeLeaseUntil, prepared?.lease, remaining, conflict, pendingRecords.length, drainError, activeRecord?.syncState, activeRecord?.serverExists, expired])
 
   useEffect(() => {
     if (prepared && remaining && connected && !syncError && !conflict) void synchronize()
@@ -233,10 +587,15 @@ function AssessmentApp({
       if (view.finalizedAt || view.station.status !== 'OPEN') {
         await forgetDraft(lease)
         setPrepared(undefined)
+        setActiveRecord(undefined)
         setAssessment(view)
       } else {
-        updatePrepared(await prepareDraft(scope, view, true))
+        const nextPrepared = await prepareDraft(scope, view, true)
+        const rec = await loadLocalAssessment(scope, view.station.id, view.student.id)
+        setActiveRecord(rec)
+        updatePrepared(nextPrepared)
       }
+      await refreshLocalRecords()
       setConflict(false)
       setSyncError('')
       setExpired(false)
@@ -244,9 +603,56 @@ function AssessmentApp({
     })
   }
 
+  async function confirmDiscardEditingDraft() {
+    if (!scope || !assessment) return
+    await run('Descartando rascunho…', async () => {
+      const stationId = assessment.station.id
+      await discardEditingDraft(scope, stationId, assessment.student.id)
+      await setActiveStationStudent(scope, stationId, undefined)
+      await refreshLocalRecords()
+      setDiscardingDraft(false)
+      setAssessment(undefined)
+      setActiveRecord(undefined)
+      setPrepared(undefined)
+      setConflict(false)
+      setSyncError('')
+      setSaveFailed(false)
+      setConfirming(false)
+      if (stationPack && stationPack.pack.station.id === stationId) {
+        setStation(stationPack.pack.station)
+        setEligible(stationPack.pack.students.map(s => s.student))
+      }
+      history.replaceState(null, '', tenant ? `?instituicao=${tenant}&estacao=${stationId}` : '/')
+    })
+  }
+
+  async function confirmDiscardConflict() {
+    if (!scope || !assessment) return
+    await run('Descartando ficha em conflito…', async () => {
+      const stationId = assessment.station.id
+      await discardConflictRecord(scope, stationId, assessment.student.id)
+      const updated = await refreshLocalRecords()
+      setDiscardingConflict(false)
+      setConflict(false)
+      setSyncError('')
+      setActiveRecord(undefined)
+      setPrepared(undefined)
+      setAssessment(undefined)
+      if (connected) {
+        await prepareStationOffline(stationId)
+        setDashboard(await request<DashboardStation[]>('/dashboard'))
+      } else if (stationPack && stationPack.pack.station.id === stationId) {
+        setStation(stationPack.pack.station)
+        setEligible(stationPack.pack.students.map(s => s.student))
+        setRoster(mergeRosterWithLocal(stationId, updated, undefined, stationPack.pack))
+      }
+      history.replaceState(null, '', tenant ? `?instituicao=${tenant}` : '/')
+    })
+  }
+
   function search(event: FormEvent) {
     event.preventDefault()
-    if (!station || !registration.trim() || pending) return
+    if (!station || !registration.trim() || pending || !connected) return
     setSelection(undefined)
     void run('Buscando…', async () => {
       const path = '/' + station.id + '/eligible-student'
@@ -264,13 +670,97 @@ function AssessmentApp({
     setStudentFilter('')
     setSelection(undefined)
     void run('Carregando estudantes…', async () => {
+      if (!connected && scope && offlineEnabled) {
+        const cachedPack = stationPack?.pack.station.id === item.id
+          ? stationPack
+          : await loadStationPack(scope, item.id)
+        if (!cachedPack) {
+          throw new Error('Esta estação ainda não foi preparada para uso offline. Conecte-se à internet.')
+        }
+        const cachedLease = await getStationLease(scope, item.id)
+        if (cachedLease) {
+          setStationLease(cachedLease)
+          setExpired(cachedLease.until <= Date.now())
+        }
+        setStationPack(cachedPack)
+        setEligible(cachedPack.pack.students.map(s => s.student))
+        await refreshLocalRecords()
+        return
+      }
       setEligible(await request<Student[]>('/' + item.id + '/eligible-students'))
+      if (item.status === 'OPEN') {
+        await prepareStationOffline(item.id)
+      }
+      await refreshLocalRecords()
     })
+  }
+
+  async function openLocalOrRecord(stationId: number, studentId: number) {
+    if (!scope) return
+    const existing = await loadLocalAssessment(scope, stationId, studentId)
+    if (existing && (existing.syncState === 'pending' || existing.syncState === 'conflict' || existing.syncState === 'confirmed')) {
+      setActiveRecord(existing)
+      setAssessment(displayRecord(existing))
+      setPrepared(undefined)
+      setConflict(existing.syncState === 'conflict')
+      setSyncError(existing.conflict?.message ?? '')
+      setDiscarding(false)
+      setDiscardingConflict(false)
+      setDiscardingDraft(false)
+      setConfirming(false)
+      setPickerOpen(false)
+      setCompletionNotice(undefined)
+      const query = new URLSearchParams({ estacao: String(stationId), estudante: String(studentId) })
+      if (tenant) query.set('instituicao', String(tenant))
+      history.replaceState(null, '', '?' + query)
+      await setActiveStationStudent(scope, stationId, studentId)
+      return
+    }
+    const pack = stationPack?.pack.station.id === stationId
+      ? stationPack.pack
+      : (await loadStationPack(scope, stationId))?.pack
+    if (!pack) {
+      throw new Error('Pacote offline desta estação indisponível. Reconecte para abrir a avaliação.')
+    }
+    const { record: rec, lease } = await openLocalAssessment(scope, pack, studentId)
+    setStationLease(lease)
+    setExpired(lease.until <= Date.now())
+    setActiveRecord(rec)
+    setAssessment(displayRecord(rec))
+    setConflict(false)
+    setSyncError('')
+    setSaveFailed(false)
+    setConfirming(false)
+    setPickerOpen(false)
+    setCompletionNotice(undefined)
+    if (rec.serverExists && rec.syncState === 'editing') {
+      setPrepared({
+        lease: { ...lease, student: studentId },
+        data: { server: rec.server, queue: rec.queue },
+      })
+    } else {
+      setPrepared(undefined)
+    }
+    const query = new URLSearchParams({ estacao: String(stationId), estudante: String(studentId) })
+    if (tenant) query.set('instituicao', String(tenant))
+    history.replaceState(null, '', '?' + query)
+    await refreshLocalRecords()
   }
 
   function start() {
     if (!station || !selection || pending) return
     void run('Abrindo avaliação…', async () => {
+      if (!connected && scope && offlineEnabled) {
+        await openLocalOrRecord(station.id, selection.student.id)
+        return
+      }
+      const existing = scope && offlineEnabled
+        ? await loadLocalAssessment(scope, station.id, selection.student.id)
+        : undefined
+      if (existing && (existing.syncState === 'pending' || existing.syncState === 'conflict')) {
+        await openLocalOrRecord(station.id, selection.student.id)
+        return
+      }
       await showAssessment(
         await request<Assessment>(
           assessmentPath(station.id, selection.student.id),
@@ -283,14 +773,16 @@ function AssessmentApp({
 
   async function showAssessment(view: Assessment) {
     if (assessment && (assessment.student.id !== view.student.id || assessment.station.id !== view.station.id)) {
-      await clearLease().catch(() => {})
       setPrepared(undefined)
+      setActiveRecord(undefined)
       setSyncError('')
       setStorageError('')
       setSaveFailed(false)
       setConflict(false)
       setExpired(false)
       setDiscarding(false)
+      setDiscardingDraft(false)
+      setDiscardingConflict(false)
     }
     await adoptServer(view)
     const query = new URLSearchParams({ estacao: String(view.station.id), estudante: String(view.student.id) })
@@ -314,7 +806,11 @@ function AssessmentApp({
   }
 
   function loadDashboard() {
-    void run('Carregando painel…', async () => setDashboard(await request<DashboardStation[]>('/dashboard')))
+    void run('Carregando painel…', async () => {
+      setDashboard(await request<DashboardStation[]>('/dashboard'))
+      await refreshLocalRecords()
+      void drainAllPending()
+    })
   }
 
   function review(stationId: number, studentId: number) {
@@ -324,18 +820,36 @@ function AssessmentApp({
   }
 
   function backToStations() {
+    if (!connected && stationPack) {
+      const currentStation = stationPack.pack.station
+      if (scope) void setActiveStationStudent(scope, currentStation.id, undefined)
+      history.replaceState(null, '', tenant ? `?instituicao=${tenant}&estacao=${currentStation.id}` : '/')
+      setAssessment(undefined)
+      setActiveRecord(undefined)
+      setPrepared(undefined)
+      setConflict(false)
+      setSyncError('')
+      setConfirming(false)
+      setSaveFailed(false)
+      setError('')
+      setStation(currentStation)
+      setEligible(stationPack.pack.students.map(s => s.student))
+      setSelection(undefined)
+      setStudentFilter('')
+      return
+    }
     history.replaceState(null, '', tenant ? '?instituicao=' + tenant : '/')
-    if (offlineStart) {
+    if (offlineSession && !connected) {
       location.reload()
       return
     }
     setAssessment(undefined)
+    setActiveRecord(undefined)
     setPrepared(undefined)
     setConflict(false)
     setSyncError('')
     setStorageError('')
     setExpired(false)
-    void clearLease().catch(() => {})
     setStation(undefined)
     setSelection(undefined)
     setEligible(undefined)
@@ -348,14 +862,27 @@ function AssessmentApp({
   }
 
   function save(position: number, optionId: number) {
-    if (!assessment || pending || expired || conflict) return
+    if (!assessment || pending || expired || conflict || isPendingLocal || isConflictLocal) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
-    void run(connected ? savingAnswer : 'Salvando no dispositivo…', async () => {
+    void run(connected && activeRecord?.serverExists !== false ? savingAnswer : 'Salvando no dispositivo…', async () => {
+      if (scope && activeRecord && (!activeRecord.serverExists || !prepared)) {
+        setSaveFailed(false)
+        const updated = await saveLocalAnswer(scope, assessment.station.id, assessment.student.id, position, optionId)
+        setActiveRecord(updated)
+        setAssessment(displayRecord(updated))
+        await refreshLocalRecords()
+        return
+      }
       if (prepared) {
         setSaveFailed(false)
         const data = await enqueue(prepared.lease, position, optionId)
         setSyncError('')
         updatePrepared({ lease: prepared.lease, data })
+        if (scope) {
+          const rec = await loadLocalAssessment(scope, assessment.station.id, assessment.student.id)
+          if (rec) setActiveRecord(rec)
+          await refreshLocalRecords()
+        }
       } else {
         setAssessment(await request<Assessment>(path + '/answers/' + position, 'PUT',
           { optionId, revision: scope ? assessment.revision : undefined }))
@@ -364,27 +891,79 @@ function AssessmentApp({
     }, () => setSaveFailed(true))
   }
 
-  const blockedFinalization = saveFailed || !connected || Boolean(remaining || syncing || conflict || expired)
-  const notesDirty = Boolean(scope && assessment && notesDraft !== (assessment.notes ?? ''))
-  const leaveBlocked = Boolean(pending || syncing || remaining || conflict || saveFailed || notesDirty)
+  function handleNotesChange(value: string) {
+    setNotesDraft(value)
+    if (scope && offlineEnabled && assessment && activeRecord?.syncState === 'editing') {
+      void saveLocalNotes(scope, assessment.station.id, assessment.student.id, value).then(updated => {
+        if (updated) setActiveRecord(updated)
+      }).catch(() => {})
+    }
+  }
+
+  const isPendingLocal = activeRecord?.syncState === 'pending'
+  const isConflictLocal = activeRecord?.syncState === 'conflict'
+  const isEditingLocal = activeRecord?.syncState === 'editing'
+  const isOfflineFinalizationPath = Boolean(
+    scope && offlineEnabled && isEditingLocal && (!connected || apiUnavailable || !activeRecord.serverExists),
+  )
+
+  const summary = assessment && evaluationSummary(assessment)
+  const count = summary?.answered ?? 0
+  const total = assessment?.criteria.length ?? 0
+  const finalized = Boolean(assessment?.finalizedAt)
+  const closed = assessment?.station.status !== 'OPEN'
+  const busy = Boolean(pending)
+
+  const notesDirty = Boolean(scope && assessment && !finalized && !isPendingLocal && !isConflictLocal && notesDraft !== (assessment.notes ?? ''))
+  const blockedFinalization = isOfflineFinalizationPath
+    ? Boolean(saveFailed || conflict || expired || !assessment?.station.checklistId)
+    : Boolean(saveFailed || !connected || remaining || syncing || conflict || expired)
+
+  // Rule: when editing offline, examiner must finalize or explicitly discard draft before switching student.
+  const offlineEditBlockingLeave = Boolean(!connected && isEditingLocal && !finalized && !isPendingLocal && !isConflictLocal)
+  const leaveBlocked = isPendingLocal || isConflictLocal || finalized
+    ? Boolean(pending)
+    : offlineEditBlockingLeave || Boolean(pending || syncing || remaining || conflict || saveFailed || notesDirty)
+  const switchBlocked = isPendingLocal || isConflictLocal || finalized
+    ? Boolean(pending || (!connected && !stationPack))
+    : offlineEditBlockingLeave || Boolean(leaveBlocked || (!connected && !stationPack))
 
   async function fetchRoster(stationId: number) {
+    const records = await refreshLocalRecords()
+    if (!connected) {
+      const pack = stationPack?.pack.station.id === stationId
+        ? stationPack.pack
+        : (scope ? (await loadStationPack(scope, stationId))?.pack : undefined)
+      if (!pack) throw new Error('Pacote offline indisponível para esta estação.')
+      setRoster(mergeRosterWithLocal(stationId, records, undefined, pack))
+      return
+    }
     const entries = await request<DashboardStation[]>('/dashboard')
     setDashboard(entries)
-    setRoster(entries.find(entry => entry.station.id === stationId)?.students ?? [])
+    const serverStudents = entries.find(entry => entry.station.id === stationId)?.students ?? []
+    const pack = stationPack?.pack.station.id === stationId ? stationPack.pack : undefined
+    setRoster(mergeRosterWithLocal(stationId, records, serverStudents, pack))
   }
 
   function openStudentPicker() {
-    if (!assessment || leaveBlocked || !connected) return
+    if (!assessment || switchBlocked) return
     setRoster(undefined)
     setCompletionNotice(undefined)
     setPickerOpen(true)
     void run('Carregando estudantes…', () => fetchRoster(assessment.station.id))
   }
 
-  function switchStudent(item: DashboardStudent) {
-    if (!assessment || leaveBlocked || !connected || item.student.id === assessment.student.id) return
+  function switchStudent(item: PickerStudent) {
+    if (!assessment || switchBlocked || item.student.id === assessment.student.id) return
     void run('Abrindo avaliação…', async () => {
+      if (item.pickerStatus === 'pending' || item.pickerStatus === 'conflict') {
+        await openLocalOrRecord(assessment.station.id, item.student.id)
+        return
+      }
+      if (!connected && scope && offlineEnabled) {
+        await openLocalOrRecord(assessment.station.id, item.student.id)
+        return
+      }
       const path = assessmentPath(assessment.station.id, item.student.id)
       const view = await request<Assessment>(path, item.finalizedAt ? 'GET' : 'PUT')
       await showAssessment(view)
@@ -394,20 +973,46 @@ function AssessmentApp({
   }
 
   function saveNotes() {
-    if (!assessment || !scope || pending || finalized || closed || !connected || syncing || remaining || conflict || expired) return
+    if (!assessment || !scope || pending || finalized || isPendingLocal || isConflictLocal || closed || !connected || syncing || remaining || conflict || expired || !activeRecord?.serverExists) return
+    if (activeRecord?.queue.length) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Salvando observação…', async () => {
       const saved = await request<Assessment>(path + '/notes', 'PUT', {
         notes: notesDraft,
         revision: assessment.revision,
       })
-      await adoptServer(saved)
+      await adoptServer(saved, true)
       setSaveFailed(false)
     })
   }
 
   function finalize() {
-    if (!assessment || pending || blockedFinalization || count !== total || finalized || closed || summary?.score == null) return
+    if (!assessment || pending || blockedFinalization || count !== total || finalized || isPendingLocal || isConflictLocal || closed || summary?.score == null) return
+    if (isOfflineFinalizationPath && scope) {
+      void run('Salvando conclusão no dispositivo…', async () => {
+        const committed = await commitOfflineFinalization(scope, assessment.station.id, assessment.student.id, notesDraft)
+        const updatedRecords = await refreshLocalRecords()
+        setActiveRecord(committed)
+        setAssessment(displayRecord(committed))
+        setPrepared(undefined)
+        setConfirming(false)
+        setCompletionNotice(`Avaliação de ${assessment.student.name} salva neste dispositivo e pendente de envio.`)
+        const pack = stationPack?.pack.station.id === assessment.station.id
+          ? stationPack.pack
+          : (await loadStationPack(scope, assessment.station.id))?.pack
+        if (pack) {
+          setRoster(mergeRosterWithLocal(assessment.station.id, updatedRecords, undefined, pack))
+        } else {
+          setRoster(undefined)
+        }
+        setPickerOpen(true)
+        if (navigator.onLine) {
+          void drainAllPending()
+        }
+      })
+      return
+    }
+    if (activeRecord?.queue.length) return
     const path = assessmentPath(assessment.station.id, assessment.student.id)
     void run('Finalizando…', async () => {
       try {
@@ -415,11 +1020,13 @@ function AssessmentApp({
           scope ? { revision: assessment.revision, notes: notesDirty ? notesDraft : undefined } : undefined)
         const view = prepared ? await finalizeDraft(prepared.lease, assessment.revision, submit) : await submit()
         setAssessment(view)
+        setActiveRecord(undefined)
         setPrepared(undefined)
         setConfirming(false)
         setCompletionNotice(`Avaliação de ${view.student.name} finalizada.`)
         setRoster(undefined)
         setPickerOpen(true)
+        await refreshLocalRecords()
       } catch (failure) {
         if (prepared && (failure instanceof LocalDraftChanged || (failure instanceof HttpError && failure.status === 409))) {
           setConflict(true)
@@ -433,39 +1040,59 @@ function AssessmentApp({
     })
   }
 
-  const summary = assessment && evaluationSummary(assessment)
-  const count = summary?.answered ?? 0
-  const total = assessment?.criteria.length ?? 0
-  const finalized = Boolean(assessment?.finalizedAt)
-  const closed = assessment?.station.status !== 'OPEN'
-  const busy = Boolean(pending)
   const showLocalDraftWarning = !connected || conflict || expired || Boolean(syncError) || (apiUnavailable && remaining > 0)
   const awaitingAnswerConfirmation = pending === savingAnswer ||
     (!showLocalDraftWarning && (syncing || remaining > 0))
   const filter = searchable(studentFilter.trim())
-  const filteredStudents = eligible?.filter(
-    student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
-  )
 
-  const serverUnavailable = apiUnavailable || saveFailed || Boolean(syncError && !conflict)
+  const stationRoster = station
+    ? mergeRosterWithLocal(
+        station.id,
+        localRecords,
+        dashboard?.find(d => d.station.id === station.id)?.students,
+        stationPack?.pack.station.id === station.id ? stationPack.pack : undefined,
+      )
+    : []
+  const filteredStationRoster = stationRoster.length > 0
+    ? stationRoster.filter(item =>
+        searchable(item.student.name).includes(filter) || searchable(item.student.registration).includes(filter),
+      )
+    : eligible?.filter(
+        student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
+      ).map<PickerStudent>(student => ({
+        student,
+        finalizedAt: null,
+        ownDraft: false,
+        ownScore: null,
+        cohorts: [],
+        pickerStatus: 'available',
+      }))
+
+  const serverUnavailable = apiUnavailable || saveFailed || Boolean((syncError || drainError) && !conflict)
   const connectionState = resolveConnectionState({
     online: connected,
     serverUnavailable,
-    syncing,
-    offlineDraft: Boolean(prepared) && !expired,
+    syncing: syncing || draining,
+    offlineDraft: Boolean(prepared || activeRecord || stationPack) && !expired,
   })
   const retryConnection = assessment
     ? () => {
-        if (prepared && (remaining > 0 || syncError)) {
+        if (pendingRecords.length > 0) void drainAllPending(true)
+        if (activeRecord?.syncState === 'editing' && !activeRecord.serverExists) {
+          void prepareStationOffline(assessment.station.id)
+        } else if (prepared && (remaining > 0 || syncError || expired)) {
           void synchronize(true)
-        } else {
+        } else if (connected && !isPendingLocal && !isConflictLocal) {
           void run('Recarregando avaliação…', async () => {
             await adoptServer(await request<Assessment>(assessmentPath(assessment.station.id, assessment.student.id)))
             setSaveFailed(false)
           })
         }
       }
-    : loadDashboard
+    : () => {
+        if (pendingRecords.length > 0) void drainAllPending(true)
+        if (connected) loadDashboard()
+      }
 
   const menu: AppMenu = {
     label: 'Painel do avaliador',
@@ -481,10 +1108,57 @@ function AssessmentApp({
   }
   const headerConnection: HeaderConnection = {
     connected,
-    offlineDraft: Boolean(prepared) && !expired,
+    offlineDraft: Boolean(prepared || activeRecord || stationPack) && !expired,
+    pendingOfflineCount: localRecords.filter(isPendingOrDirty).length,
     state: connectionState,
     onRetry: retryConnection,
   }
+
+  const pendingSyncBanner = scope && offlineEnabled && (pendingRecords.length > 0 || conflictRecords.length > 0) && (
+    <Alert
+      variant={conflictRecords.length > 0 ? 'destructive' : 'warning'}
+      role={conflictRecords.length > 0 || drainError ? 'alert' : 'status'}
+      className="mb-4"
+    >
+      {conflictRecords.length > 0 ? <AlertCircle /> : <CloudUpload />}
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-0.5 text-sm">
+          {pendingRecords.length > 0 && (
+            <p className="font-medium">
+              {pendingRecords.length}{' '}
+              {pendingRecords.length === 1 ? 'avaliação pendente de envio' : 'avaliações pendentes de envio'}
+              {draining ? ' · Sincronizando…' : !connected ? ' · Aguardando reconexão para enviar' : ''}
+            </p>
+          )}
+          {conflictRecords.length > 0 && (
+            <p className="font-medium">
+              {conflictRecords.length}{' '}
+              {conflictRecords.length === 1 ? 'avaliação com conflito preservada neste dispositivo' : 'avaliações com conflito preservadas neste dispositivo'}
+            </p>
+          )}
+          {drainError && <p className="text-xs">{drainError}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {pendingRecords.length > 0 && connected && (
+            <Button size="sm" variant="outline" disabled={draining || busy} onClick={() => void drainAllPending(true)}>
+              {draining ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+              Enviar pendentes agora
+            </Button>
+          )}
+          {conflictRecords.length > 0 && (!assessment || !isConflictLocal) && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run('Abrindo conflito…', () => openLocalOrRecord(conflictRecords[0].stationId, conflictRecords[0].studentId))}
+            >
+              Ver conflito
+            </Button>
+          )}
+        </div>
+      </AlertDescription>
+    </Alert>
+  )
 
   const consultation = tenant && (
     <Card aria-labelledby="finalized-search">
@@ -554,11 +1228,12 @@ function AssessmentApp({
     </Card>
   )
 
-  if (expired && !connected && prepared) {
+  if (expired && !connected && (prepared || isEditingLocal)) {
     return (
       <AppShell>
         {header(busy, { ...menu, disabled: true }, headerConnection)}
-        <main className="page-content">
+        <main className="page-content space-y-4">
+          {pendingSyncBanner}
           <Alert variant="warning" role="status">
             <Lock />
             <AlertDescription>O acesso offline expirou. Reconecte para recuperar a avaliação.</AlertDescription>
@@ -568,6 +1243,8 @@ function AssessmentApp({
     )
   }
 
+  const stationOfflineReady = Boolean(station && stationPack && stationPack.pack.station.id === station.id && !expired)
+
   return (
     <AppShell>
       {!assessment && header(busy, menu, headerConnection)}
@@ -576,6 +1253,7 @@ function AssessmentApp({
         hidden={Boolean(assessment)}
         className="page-content"
       >
+        {!assessment && pendingSyncBanner}
         {error && (
           <Alert variant="destructive" role="alert" className="mb-6">
             <AlertCircle />
@@ -601,9 +1279,17 @@ function AssessmentApp({
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="space-y-1">
                 <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{station.title}</h1>
-                <p className="text-sm text-muted-foreground">{station.examTitle}</p>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                  <span>{station.examTitle}</span>
+                  {stationOfflineReady && stationPack && (
+                    <Badge variant="secondary" className="inline-flex items-center gap-1 text-xs">
+                      <CloudCheck className="size-3.5" aria-hidden />
+                      Pronta para uso offline às {preparedTime.format(new Date(stationPack.savedAt))}
+                    </Badge>
+                  )}
+                </div>
               </div>
-              <Button variant="outline" disabled={busy} onClick={backToStations}>
+              <Button variant="outline" disabled={busy || (!connected && !dashboard)} onClick={backToStations}>
                 <ArrowLeft /> Voltar às estações
               </Button>
             </div>
@@ -611,11 +1297,13 @@ function AssessmentApp({
               <CardHeader>
                 <CardTitle id="identify">Identificar estudante</CardTitle>
                 <CardDescription>
-                  Selecione o estudante elegível na lista abaixo ou busque diretamente pela matrícula.
+                  {connected
+                    ? 'Selecione o estudante elegível na lista abaixo ou busque diretamente pela matrícula.'
+                    : 'Sem conexão: selecione o próximo estudante na lista preparada desta estação.'}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
-                {!eligible && busy && (
+                {!filteredStationRoster && busy && (
                   <div className="space-y-2.5" aria-hidden="true">
                     <Skeleton className="h-11 w-full" />
                     <Skeleton className="h-16 w-full" />
@@ -623,7 +1311,7 @@ function AssessmentApp({
                   </div>
                 )}
 
-                {eligible && eligible.length > 0 && (
+                {filteredStationRoster && (stationRoster.length > 0 || (eligible && eligible.length > 0)) && (
                   <div className="space-y-3">
                     <div className="space-y-2">
                       <Label htmlFor="student-filter">Filtrar por nome ou matrícula</Label>
@@ -650,16 +1338,42 @@ function AssessmentApp({
                       className="max-h-80 overflow-y-auto rounded-lg border border-border divide-y divide-border"
                       aria-label="Estudantes elegíveis"
                     >
-                      {filteredStudents?.map(item => {
-                        const selected = selection?.student.id === item.id
+                      {filteredStationRoster.map(item => {
+                        const selected = selection?.student.id === item.student.id
+                        const unavailableOffline = item.pickerStatus === 'other_examiner' || item.pickerStatus === 'occurrence' ||
+                          (!connected && item.pickerStatus === 'confirmed')
+                        const statusLabel = selected
+                          ? 'Selecionado'
+                          : item.pickerStatus === 'pending'
+                            ? 'Pendente de envio'
+                            : item.pickerStatus === 'conflict'
+                              ? 'Conflito'
+                              : item.pickerStatus === 'confirmed'
+                                ? 'Confirmada'
+                                : item.pickerStatus === 'editing'
+                                  ? 'Em edição'
+                                  : item.pickerStatus === 'other_examiner'
+                                    ? 'Outro avaliador'
+                                    : item.pickerStatus === 'occurrence'
+                                      ? (item.occurrenceKind === 'CANCELLED' ? 'Cancelado' : 'Ausente')
+                                      : 'Selecionar'
+                        const badgeVariant = selected
+                          ? 'default'
+                          : item.pickerStatus === 'pending' || item.pickerStatus === 'editing'
+                            ? 'warning'
+                            : item.pickerStatus === 'conflict'
+                              ? 'destructive'
+                              : item.pickerStatus === 'confirmed'
+                                ? 'success'
+                                : 'outline'
                         return (
-                          <li key={item.id}>
+                          <li key={item.student.id}>
                             <button
                               type="button"
-                              disabled={busy}
+                              disabled={busy || unavailableOffline}
                               aria-pressed={selected}
                               onClick={() => {
-                                setSelection({ student: item })
+                                setSelection({ student: item.student })
                                 setError('')
                               }}
                               className={cn(
@@ -668,14 +1382,14 @@ function AssessmentApp({
                               )}
                             >
                               <div className="min-w-0 space-y-0.5">
-                                <div className="truncate text-sm font-medium text-foreground">{item.name}</div>
+                                <div className="truncate text-sm font-medium text-foreground">{item.student.name}</div>
                                 <div className="text-xs text-muted-foreground">
-                                  Matrícula {item.registration}
+                                  Matrícula {item.student.registration}
                                 </div>
                               </div>
-                              <Badge variant={selected ? 'default' : 'outline'}>
+                              <Badge variant={badgeVariant}>
                                 {selected && <Check className="size-3" />}
-                                {selected ? 'Selecionado' : 'Selecionar'}
+                                {statusLabel}
                               </Badge>
                             </button>
                           </li>
@@ -683,7 +1397,7 @@ function AssessmentApp({
                       })}
                     </ul>
 
-                    {filteredStudents?.length === 0 && (
+                    {filteredStationRoster.length === 0 && (
                       <p className="text-sm text-muted-foreground" role="status">
                         Nenhum estudante corresponde ao filtro.
                       </p>
@@ -724,39 +1438,43 @@ function AssessmentApp({
                   </div>
                 )}
 
-                <Separator />
+                {connected && (
+                  <>
+                    <Separator />
 
-                <details className="group">
-                  <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
-                    <ChevronDown className="size-4 transition-transform duration-150 group-open:rotate-180" />
-                    {tenant ? 'Buscar pelo código do estudante' : 'Buscar pela matrícula'}
-                  </summary>
-                  <form className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={search}>
-                    <div className="flex-1 space-y-2">
-                      <Label htmlFor="manual-registration">
-                        {tenant ? 'Código do estudante' : 'Matrícula'}
-                      </Label>
-                      <Input
-                        id="manual-registration"
-                        required
-                        value={registration}
-                        autoComplete="off"
-                        maxLength={64}
-                        placeholder={tenant ? 'Código institucional' : 'DEMO-001'}
-                        disabled={busy}
-                        onChange={event => {
-                          setRegistration(event.target.value)
-                          setSelection(undefined)
-                          setError('')
-                        }}
-                      />
-                    </div>
-                    <Button type="submit" variant="secondary" disabled={busy || !registration.trim()}>
-                      <Search />
-                      Buscar
-                    </Button>
-                  </form>
-                </details>
+                    <details className="group">
+                      <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
+                        <ChevronDown className="size-4 transition-transform duration-150 group-open:rotate-180" />
+                        {tenant ? 'Buscar pelo código do estudante' : 'Buscar pela matrícula'}
+                      </summary>
+                      <form className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={search}>
+                        <div className="flex-1 space-y-2">
+                          <Label htmlFor="manual-registration">
+                            {tenant ? 'Código do estudante' : 'Matrícula'}
+                          </Label>
+                          <Input
+                            id="manual-registration"
+                            required
+                            value={registration}
+                            autoComplete="off"
+                            maxLength={64}
+                            placeholder={tenant ? 'Código institucional' : 'DEMO-001'}
+                            disabled={busy}
+                            onChange={event => {
+                              setRegistration(event.target.value)
+                              setSelection(undefined)
+                              setError('')
+                            }}
+                          />
+                        </div>
+                        <Button type="submit" variant="secondary" disabled={busy || !registration.trim()}>
+                          <Search />
+                          Buscar
+                        </Button>
+                      </form>
+                    </details>
+                  </>
+                )}
 
                 {pending && (
                   <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
@@ -773,37 +1491,43 @@ function AssessmentApp({
       {assessment && summary && (
         <>
           <AssessmentWorkspace
-            key={`${assessment.station.id}:${assessment.student.id}`}
+            key={`${assessment.station.id}:${assessment.student.id}:${activeRecord?.syncState ?? 'srv'}`}
             assessment={assessment}
             summary={summary}
             busy={busy}
-            locked={busy || finalized || confirming || closed || conflict || expired || (!connected && !prepared)}
+            locked={busy || finalized || isPendingLocal || isConflictLocal || confirming || closed || conflict || expired || (!connected && !prepared && !activeRecord)}
             connected={connected}
             connectionState={connectionState}
             onRetryConnection={retryConnection}
-            finalized={finalized}
+            finalized={finalized || isPendingLocal || isConflictLocal}
             closed={closed}
-            saving={busy || syncing}
+            saving={busy || syncing || draining}
             awaitingAnswerConfirmation={awaitingAnswerConfirmation}
-            saveStatus={(pending === savingAnswer ? '' : pending) || (finalized ? 'Finalização confirmada pelo servidor' :
-              conflict ? 'Conflito de sincronização' : expired ? 'Acesso offline expirado' :
-                saveFailed ? 'Salvamento sem confirmação' :
-                  showLocalDraftWarning && remaining ? 'Rascunho salvo neste dispositivo' :
-                    !connected ? 'Sem conexão' : closed ? 'Rascunho disponível para consulta' : undefined)}
+            saveStatus={(pending === savingAnswer ? '' : pending) || (
+              finalized ? 'Finalização confirmada pelo servidor' :
+                isConflictLocal ? 'Conflito de sincronização' :
+                  isPendingLocal ? 'Pendente de envio — salva neste dispositivo' :
+                    conflict ? 'Conflito de sincronização' :
+                      expired ? 'Acesso offline expirado' :
+                        saveFailed ? 'Salvamento sem confirmação' :
+                          showLocalDraftWarning && (remaining > 0 || (isEditingLocal && (!activeRecord?.serverExists || notesDirty))) ? 'Rascunho salvo neste dispositivo' :
+                            !connected ? 'Sem conexão' : closed ? 'Rascunho disponível para consulta' : undefined
+            )}
             backLabel={section === 'reports' ? 'Voltar a notas e relatórios' : 'Voltar às estações'}
             leaveBlocked={leaveBlocked}
-            switchBlocked={leaveBlocked || !connected}
+            switchBlocked={switchBlocked}
             onBack={backToStations}
             onSelectStudent={openStudentPicker}
             onAnswer={save}
             onConfirm={() => { setError(''); setConfirming(true) }}
             canFinalize={!blockedFinalization && count === total && summary.score !== null}
             finalizationHint={saveFailed ? 'Recarregue para conferir as respostas.' :
-              !connected ? 'Reconecte para finalizar.' :
+              !isOfflineFinalizationPath && !connected ? 'Reconecte para finalizar.' :
                 blockedFinalization && showLocalDraftWarning ? 'Aguarde a confirmação das respostas.' :
                   count < total ? 'Responda aos critérios pendentes.' :
-                    summary.score === null ? 'O checklist precisa ter uma pontuação máxima positiva.' : undefined}
-            notesEditor={scope && (!finalized && !closed ? (
+                    summary.score === null ? 'O checklist precisa ter uma pontuação máxima positiva.' :
+                      isOfflineFinalizationPath ? 'Será salva neste dispositivo como pendente de envio.' : undefined}
+            notesEditor={scope && (!finalized && !isPendingLocal && !isConflictLocal && !closed ? (
                 <Card>
                   <CardHeader className="pb-3">
                     <CardTitle className="text-base">Observação adicional (opcional)</CardTitle>
@@ -816,63 +1540,125 @@ function AssessmentApp({
                       aria-label="Observação adicional"
                       rows={3}
                       maxLength={2000}
-                      disabled={busy || confirming || conflict || expired || !connected}
+                      disabled={busy || confirming || conflict || expired || (!connected && !activeRecord)}
                       value={notesDraft}
-                      onChange={e => setNotesDraft(e.target.value)}
+                      onChange={e => handleNotesChange(e.target.value)}
                       placeholder="Registre observações relevantes sobre o desempenho do estudante..."
                       className="flex w-full rounded-lg border border-input bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-accent/50"
                     />
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-muted-foreground">{notesDirty ? 'Salve a observação para voltar ou trocar de estudante.' : `${notesDraft.length} / 2000`}</span>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busy || confirming || conflict || expired || !connected || syncing || Boolean(remaining) || !notesDirty}
-                        onClick={saveNotes}
-          >
-            Salvar observação
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  ) : assessment.notes ? (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-base">Observações do examinador</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <p className="whitespace-pre-wrap text-sm text-foreground">{assessment.notes}</p>
-      </CardContent>
-    </Card>
-  ) : null)}
-            syncWarning={prepared && !finalized && showLocalDraftWarning && (
-              <Alert variant={conflict ? 'destructive' : 'warning'} role={conflict || syncError ? 'alert' : 'status'}>
-                <AlertCircle />
-                <AlertDescription className="space-y-3">
-                  <p>{syncError || (remaining > 0
-                    ? `${remaining} ${remaining === 1 ? 'alteração' : 'alterações'} aguardando confirmação do servidor.`
-                    : 'Reconecte para enviar a avaliação ao servidor.')}</p>
-                  {discarding ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-muted-foreground">
+                        {!connected
+                          ? 'Observação salva automaticamente neste dispositivo.'
+                          : notesDirty && activeRecord?.serverExists !== false
+                            ? 'Salve a observação para voltar ou trocar de estudante.'
+                            : `${notesDraft.length} / 2000`}
+                      </span>
+                      {connected && activeRecord?.serverExists !== false && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy || confirming || conflict || expired || !connected || syncing || Boolean(remaining) || !notesDirty}
+                          onClick={saveNotes}
+                        >
+                          Salvar observação
+                        </Button>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : (assessment.notes || notesDraft.trim()) ? (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-base">Observações do examinador</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="whitespace-pre-wrap text-sm text-foreground">{assessment.notes ?? notesDraft.trim()}</p>
+                  </CardContent>
+                </Card>
+              ) : null)}
+            syncWarning={
+              isConflictLocal && activeRecord?.conflict ? (
+                <Alert variant="destructive" role="alert">
+                  <AlertCircle />
+                  <AlertDescription className="space-y-3">
+                    <div>
+                      <p className="font-semibold">{conflictTitle(activeRecord.conflict.code)}</p>
+                      <p className="text-sm">{activeRecord.conflict.message}</p>
+                      <p className="mt-1 text-xs">
+                        As respostas, observações e nota prevista permanecem preservadas neste dispositivo para conferência com a coordenação.
+                      </p>
+                    </div>
                     <div className="flex flex-wrap gap-2">
-                      <p className="w-full">As alterações ainda não confirmadas serão descartadas.</p>
-                      <Button size="sm" variant="outline" onClick={() => setDiscarding(false)}>Cancelar</Button>
-                      <Button size="sm" variant="destructive" disabled={!connected || busy} onClick={() => void discardLocal()}>
-                        Descartar e carregar versão do servidor
+                      <Button size="sm" variant="destructive" disabled={busy} onClick={() => setDiscardingConflict(true)}>
+                        <Trash2 className="size-3.5" /> Descartar ficha local
                       </Button>
                     </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
-                      <Button size="sm" variant="outline" disabled={!connected || syncing || busy}
-                        onClick={() => void synchronize(true)}>Tentar sincronizar</Button>
-                      {conflict && <Button size="sm" variant="outline" disabled={!connected || busy}
-                        onClick={() => setDiscarding(true)}>Descartar alterações locais</Button>}
-                    </div>
-                  )}
+                  </AlertDescription>
+                </Alert>
+              ) : isPendingLocal ? (
+                <Alert variant="warning" role="status">
+                  <CloudUpload />
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Avaliação concluída neste dispositivo e pendente de envio ao servidor.
+                      {!connected ? ' Será enviada automaticamente ao reconectar.' : ''}
+                    </span>
+                    {connected && (
+                      <Button size="sm" variant="outline" disabled={draining || busy} onClick={() => void drainAllPending(true)}>
+                        {draining ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                        Enviar agora
+                      </Button>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              ) : prepared && !finalized && showLocalDraftWarning ? (
+                <Alert variant={conflict ? 'destructive' : 'warning'} role={conflict || syncError ? 'alert' : 'status'}>
+                  <AlertCircle />
+                  <AlertDescription className="space-y-3">
+                    <p>{syncError || (remaining > 0
+                      ? `${remaining} ${remaining === 1 ? 'alteração' : 'alterações'} aguardando confirmação do servidor.`
+                      : 'Sem conexão: conclua a avaliação para salvar neste dispositivo e seguir para o próximo estudante.')}</p>
+                    {discarding ? (
+                      <div className="flex flex-wrap gap-2">
+                        <p className="w-full">As alterações ainda não confirmadas serão descartadas.</p>
+                        <Button size="sm" variant="outline" onClick={() => setDiscarding(false)}>Cancelar</Button>
+                        <Button size="sm" variant="destructive" disabled={!connected || busy} onClick={() => void discardLocal()}>
+                          Descartar e carregar versão do servidor
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="outline" disabled={!connected || syncing || busy}
+                          onClick={() => void synchronize(true)}>Tentar sincronizar</Button>
+                        {conflict && <Button size="sm" variant="outline" disabled={!connected || busy}
+                          onClick={() => setDiscarding(true)}>Descartar alterações locais</Button>}
+                      </div>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              ) : undefined
+            }
+          >
+            {pendingSyncBanner}
+            {offlineEditBlockingLeave && (
+              <Alert variant="warning" role="status">
+                <AlertCircle />
+                <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                  <span>Sem conexão: conclua esta avaliação ou descarte o rascunho antes de abrir outro estudante.</span>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => {
+                    if (count === 0 && !notesDraft.trim()) {
+                      void confirmDiscardEditingDraft()
+                    } else {
+                      setDiscardingDraft(true)
+                    }
+                  }}>
+                    <Trash2 className="size-3.5" /> Descartar rascunho
+                  </Button>
                 </AlertDescription>
               </Alert>
             )}
-          >
             {error && !confirming && !pickerOpen && (
               <Alert variant="destructive" role="alert">
                 <AlertCircle /><AlertDescription>{error}</AlertDescription>
@@ -898,17 +1684,47 @@ function AssessmentApp({
           {confirming && (
             <EvaluationReview
               assessment={assessment} summary={summary} notes={notesDraft} busy={busy}
-              blocked={blockedFinalization} error={error}
+              blocked={blockedFinalization} offline={isOfflineFinalizationPath} error={error}
               onCancel={() => { setConfirming(false); setError('') }} onSubmit={finalize}
             />
           )}
           {pickerOpen && (
             <EvaluationStudentPicker
               current={assessment.student.id} roster={roster} notice={completionNotice} loading={busy}
-              closed={closed} canOpen={connected && !leaveBlocked} error={error}
+              closed={closed} connected={connected} canOpen={!switchBlocked} error={error}
               onClose={() => { setPickerOpen(false); setError('') }}
               onRetry={openStudentPicker} onOpen={switchStudent}
             />
+          )}
+          {discardingDraft && (
+            <ConfirmDialog
+              title="Descartar rascunho em edição?"
+              dismissible={!busy}
+              onClose={() => setDiscardingDraft(false)}
+              actions={<>
+                <Button autoFocus variant="outline" disabled={busy} onClick={() => setDiscardingDraft(false)}>Continuar avaliando</Button>
+                <Button variant="destructive" disabled={busy} onClick={() => void confirmDiscardEditingDraft()}>Descartar rascunho</Button>
+              </>}
+            >
+              <p className="text-sm text-muted-foreground">
+                As respostas e observações ainda não concluídas de <strong>{assessment.student.name}</strong> serão descartadas deste dispositivo para liberar a seleção de outro estudante.
+              </p>
+            </ConfirmDialog>
+          )}
+          {discardingConflict && (
+            <ConfirmDialog
+              title="Descartar ficha em conflito?"
+              dismissible={!busy}
+              onClose={() => setDiscardingConflict(false)}
+              actions={<>
+                <Button autoFocus variant="outline" disabled={busy} onClick={() => setDiscardingConflict(false)}>Cancelar</Button>
+                <Button variant="destructive" disabled={busy} onClick={() => void confirmDiscardConflict()}>Confirmar descarte</Button>
+              </>}
+            >
+              <p className="text-sm text-muted-foreground">
+                Esta ação remove permanentemente do dispositivo a ficha em conflito de <strong>{assessment.student.name}</strong>. Confirme apenas após conferir com a coordenação.
+              </p>
+            </ConfirmDialog>
           )}
         </>
       )}
@@ -920,18 +1736,27 @@ type Institution = { id: number; name: string; canEvaluate: boolean; canCoordina
 
 function AuthenticatedApp() {
   const [account, setAccount] = useState<string>()
-  const [offlineStart, setOfflineStart] = useState<PreparedDraft>()
+  const [offlineSession, setOfflineSession] = useState<RestoredOfflineSession>()
   const [institutions, setInstitutions] = useState<Institution[] | null>(null)
   const [institution, setInstitution] = useState<Institution>()
   const [pending, setPending] = useState(true)
   const [coordinate, setCoordinate] = useState(false)
   const [error, setError] = useState('')
+  const [globalPendingOfflineCount, setGlobalPendingOfflineCount] = useState(0)
+
+  useEffect(() => {
+    if (!account || !institution || !offlineEnabled || !coordinate) {
+      setGlobalPendingOfflineCount(0)
+      return
+    }
+    void countAccountPending(account, institution.id).then(setGlobalPendingOfflineCount).catch(() => {})
+  }, [account, institution?.id, coordinate])
 
   async function loadInstitutions() {
     const available = await signedRequest<Institution[]>('/institutions')
     const current = activeAccount()
     setAccount(current)
-    setOfflineStart(undefined)
+    setOfflineSession(undefined)
     const previous = Number(new URLSearchParams(location.search).get('instituicao'))
     const restored = available.find(item => item.id === previous)
     setInstitutions(available)
@@ -957,10 +1782,10 @@ function AuthenticatedApp() {
         await loadInstitutions()
       } catch (failure) {
         if (unavailable(failure)) {
-          const cached = await restoreDraft(new URLSearchParams(location.search)).catch(() => undefined)
+          const cached = await restoreOfflineSession(new URLSearchParams(location.search), lastAccount()).catch(() => undefined)
           if (cached && cached.lease.account === lastAccount()) {
             setAccount(cached.lease.account)
-            setOfflineStart(cached)
+            setOfflineSession(cached)
             setInstitution({ id: cached.lease.tenant, name: cached.lease.institution, canEvaluate: true, canCoordinate: false })
             return
           }
@@ -999,15 +1824,15 @@ function AuthenticatedApp() {
 
   function closeSession(message = '', clearLocation = false) {
     if (clearLocation) history.replaceState(null, '', '/')
-    void clearLease().catch(() => {})
+    void clearAllLeases().catch(() => {})
     setAccount(undefined)
-    setOfflineStart(undefined)
+    setOfflineSession(undefined)
     setInstitutions(null)
     setInstitution(undefined)
     setError(message)
   }
 
-  async function exit() {
+  async function performExit() {
     if (pending) return
     setPending(true)
     const remoteLogout = logout()
@@ -1019,6 +1844,11 @@ function AuthenticatedApp() {
     } finally {
       setPending(false)
     }
+  }
+
+  async function requestExit() {
+    if (pending) return
+    await performExit()
   }
 
   const switchInstitution =
@@ -1045,10 +1875,10 @@ function AuthenticatedApp() {
       onSwitch={switchInstitution}
       role={coordinate ? 'coordinator' : 'examiner'}
       onRole={changeRole}
-      onLogout={institutions || institution ? () => void exit() : undefined}
+      onLogout={institutions || institution ? () => void requestExit() : undefined}
       busy={pending || sectionBusy}
       menu={menu}
-      connection={connection}
+      connection={connection ?? (globalPendingOfflineCount > 0 ? { pendingOfflineCount: globalPendingOfflineCount } : undefined)}
       settings={settings}
     />
   )
@@ -1077,7 +1907,7 @@ function AuthenticatedApp() {
             tenant={institution.id}
             request={institutionRequest(institution.id, account)}
             scope={account ? { account, tenant: institution.id, institution: institution.name } : undefined}
-            offlineStart={offlineStart}
+            offlineSession={offlineSession}
             header={header}
             onSessionEnded={closeSession}
           />

@@ -31,6 +31,7 @@ export type Station = {
   title: string
   examTitle: string
   status: ExamStatus
+  checklistId?: number
   version: number
 }
 
@@ -76,4 +77,39 @@ export type DashboardStation = {
   station: Station
   criteriaCount: number
   students: DashboardStudent[]
+}
+
+export type OfflineAvailability = 'AVAILABLE' | 'OWN_DRAFT' | 'OTHER_EXAMINER' | 'FINALIZED' | 'OCCURRENCE'
+
+export type OfflinePackDraft = {
+  revision: number
+  answers: Record<number, number>
+  notes: string | null
+}
+
+export type OfflinePackStudent = {
+  student: Student
+  availability: OfflineAvailability
+  finalizedAt: string | null
+  ownScore: number | null
+  occurrenceKind: 'ABSENT' | 'CANCELLED' | null
+  ownDraft: OfflinePackDraft | null
+  cohorts: Cohort[]
+}
+
+export type OfflinePack = {
+  station: Station
+  criteria: Assessment['criteria']
+  students: OfflinePackStudent[]
+  preparedAt: string
+}
+
+export type OfflineSubmissionPayload = {
+  checklistId: number
+  checklistVersion?: number | null
+  baseRevision: number
+  pendingOperationIds: string[]
+  answers: Record<number, number>
+  notes: string | null
+  clientFinalizedAt: string
 }

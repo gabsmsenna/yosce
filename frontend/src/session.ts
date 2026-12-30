@@ -16,7 +16,7 @@ export function endedEvent(event: StorageEvent) {
 
 
 export class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(public status: number, message: string, public code?: string) { super(message) }
 }
 let access: Access | undefined
 let refreshPending: Promise<void> | undefined
@@ -54,9 +54,10 @@ export async function apiFetch(path: string, method = 'GET', headers: Record<str
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => null)
+    const code = typeof problem?.code === 'string' ? problem.code : undefined
     throw new HttpError(response.status, (response.status < 500 && problem?.detail) ||
       (response.status === 401 ? 'Sua sessão terminou. Entre novamente.' :
-        'Sem confirmação do servidor. Verifique a conexão e tente novamente.'))
+        'Sem confirmação do servidor. Verifique a conexão e tente novamente.'), code)
   }
   return response
 }
