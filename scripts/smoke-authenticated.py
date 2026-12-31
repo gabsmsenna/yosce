@@ -165,7 +165,7 @@ def check_assessment():
     assert [row["station"] for row in dashboard] == assigned
     station = next(row for row in dashboard if row["station"]["id"] == 1)
     eligible, _ = client.request("/institutions/1/stations/1/eligible-students")
-    assert [row["student"] for row in station["students"]] == eligible
+    assert [row["student"] for row in station["students"]] == [{key: row[key] for key in ("id", "name", "registration")} for row in eligible]
     assert station["criteriaCount"] > 0
     temp_id = 1_000_000_000 + secrets.randbelow(10**12)
     code = f"SMOKE-{temp_id}"
@@ -180,7 +180,8 @@ def check_assessment():
     """)
     try:
         eligible, _ = client.request(prefix + "/eligible-students")
-        assert {"id": temp_id, "name": "Estudante sintético", "registration": code} in eligible
+        assert {"id": temp_id, "name": "Estudante sintético", "registration": code,
+                "availability": "AVAILABLE", "occurrenceKind": None} in eligible
         assert not any(student["registration"] == "DEMO-002" or student["id"] == 101 for student in eligible)
         visitor.request(prefix + "/eligible-students", expected=404)
         client.request(prefix + "/assessments/2", "PUT", expected=404)
@@ -271,7 +272,14 @@ def check_shared_finalized():
             rows, _ = client.request("/institutions/2/stations/dashboard")
             return next(row["students"][0] for row in rows if row["station"]["id"] == fixture)
 
+        def availability(client):
+            rows, _ = client.request(station + "/eligible-students")
+            return rows[0]["availability"]
+
+        assert availability(author) == "AVAILABLE"
         author.request(assessment, "PUT", identification)
+        assert availability(author) == "OWN_DRAFT"
+        assert availability(colleague) == "OTHER_EXAMINER"
         assert student_in_dashboard(author)["ownDraft"]
         assert not student_in_dashboard(colleague)["ownDraft"]
         assert colleague.request(search, "POST", identification)[0] == []
@@ -281,6 +289,7 @@ def check_shared_finalized():
         for position in range(1, 4):
             author.request(f"{assessment}/answers/{position}", "PUT", {"optionId": 2})
         final, _ = author.request(assessment + "/finalization", "PUT")
+        assert availability(colleague) == "FINALIZED"
         assert student_in_dashboard(author)["ownScore"] == final["score"]
         colleague_summary = student_in_dashboard(colleague)
         assert colleague_summary["ownScore"] is None and colleague_summary["finalizedAt"]

@@ -86,6 +86,54 @@ async function captureCoverage(page: Page) {
   writeSnapshot('chromium', coverage)
 }
 
+test('filtra os estudantes da estação e mantém o status após finalizar offline', async ({ page, context, baseURL }) => {
+  const { stationTitle, students } = await prepareExam(baseURL!, { open: true, studentCount: 2 })
+  const [first, second] = students
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, 'avaliador@example.test')
+  const station = page.getByRole('article').filter({ has: page.getByRole('heading', { name: stationTitle }) })
+  await station.getByRole('button', { name: /Iniciar estação|Continuar avaliação/ }).click()
+  await page.getByRole('dialog', { name: stationTitle }).getByRole('button', { name: 'Abrir tela de avaliação' }).click()
+
+  const roster = page.getByRole('list', { name: 'Estudantes elegíveis' })
+  const firstRow = roster.getByRole('button', { name: new RegExp(first.name) })
+  const secondRow = roster.getByRole('button', { name: new RegExp(second.name) })
+  await expect(firstRow).toContainText('Pendente')
+  await expect(page.getByText('0 de 2 avaliados')).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Filtrar por nome ou matrícula' }).fill(first.registration)
+  await expect(secondRow).toHaveCount(0)
+  await firstRow.click()
+  await expect(firstRow).toHaveAttribute('aria-pressed', 'true')
+  await expect(firstRow).toContainText('Pendente')
+  await expect(page.getByText(/Pronta para uso offline às/)).toBeVisible()
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+
+  await page.getByRole('button', { name: 'Confirmar estudante' }).click()
+  await expect(page.getByRole('group', { name: '1. Identificação segura' })).toBeVisible()
+  await context.setOffline(true)
+  for (const name of ['1. Identificação segura', '2. Orientação de retorno']) {
+    await page.getByRole('group', { name }).getByText('Realizou', { exact: true }).click()
+  }
+  await page.getByRole('button', { name: 'Finalizar avaliação', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Resumo da avaliação' }).getByRole('button', { name: 'Confirmar finalização' }).click()
+  await page.getByRole('dialog', { name: 'Selecionar estudante' }).getByRole('button', { name: 'Voltar ao checklist' }).click()
+  await page.getByRole('button', { name: 'Voltar às estações' }).click()
+
+  await expect(page.getByText('1 de 2 avaliados')).toBeVisible()
+  await expect(firstRow).toContainText('Avaliado · envio pendente')
+  await page.getByRole('button', { name: 'Pendentes', exact: true }).click()
+  await expect(firstRow).toHaveCount(0)
+  await expect(secondRow).toContainText('Pendente')
+  await page.getByRole('button', { name: 'Avaliados', exact: true }).click()
+  await expect(secondRow).toHaveCount(0)
+
+  await context.setOffline(false)
+  await expect(firstRow).toContainText('Ver avaliação')
+  await expect(firstRow).not.toContainText('envio pendente')
+  await expect(page.getByText('1 de 2 avaliados')).toBeVisible()
+  await captureCoverage(page)
+})
+
 test('consulta detalhes de uma estação antes e depois de abrir a prova', async ({ page, baseURL }) => {
   const { examTitle, stationTitle } = await prepareExam(baseURL!)
   await signIn(page, 'coordenador@example.test')

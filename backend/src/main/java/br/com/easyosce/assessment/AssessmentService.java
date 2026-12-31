@@ -35,6 +35,7 @@ public class AssessmentService {
 
     record Station(long id, String title, String examTitle, String status, long checklistId, int version) {}
     record Student(long id, String registration, String name) {}
+    record EligibleStudent(long id, String registration, String name, String availability, String occurrenceKind) {}
     record Option(int id, String label, BigDecimal points) {}
     record Criterion(int position, String label, List<Option> options) {}
     record Submission(Long examinerId, OffsetDateTime finalizedAt, BigDecimal score, long revision, String notes) {}
@@ -137,14 +138,31 @@ public class AssessmentService {
     }
 
     @Transactional(readOnly = true)
-    public List<Student> eligibleStudents(long tenant, long examiner, long stationId) {
+    public List<EligibleStudent> eligibleStudents(long tenant, long examiner, long stationId) {
         requireOpen(station(tenant, examiner, stationId));
         return db.sql("""
-            select s.id, s.registration, s.name from student s
-            join station_student a on (a.tenant_id, a.student_id) = (s.tenant_id, s.id)
-            where s.tenant_id = ? and a.station_id = ?
-            order by s.name, s.registration, s.id
-            """).params(tenant, stationId).query(Student.class).list();
+            select st.id, st.registration, st.name, a.examiner_id, a.finalized_at, o.kind as occurrence_kind
+            from station_student ss
+            join student st on (st.tenant_id, st.id) = (ss.tenant_id, ss.student_id)
+            left join assessment a
+                on (a.tenant_id, a.station_id, a.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            left join station_student_occurrence o
+                on (o.tenant_id, o.station_id, o.student_id) = (ss.tenant_id, ss.station_id, ss.student_id)
+            where ss.tenant_id = ? and ss.station_id = ?
+            order by st.name, st.registration, st.id
+            """).params(tenant, stationId).query((row, index) -> {
+                String availability = availability(examiner, row.getObject("examiner_id", Long.class),
+                    row.getObject("finalized_at", OffsetDateTime.class), row.getString("occurrence_kind"));
+                return new EligibleStudent(row.getLong("id"), row.getString("registration"), row.getString("name"),
+                    availability, "OCCURRENCE".equals(availability) ? row.getString("occurrence_kind") : null);
+            }).list();
+    }
+
+    private static String availability(long examiner, Long owner, OffsetDateTime finalizedAt, String occurrence) {
+        if (finalizedAt != null) return "FINALIZED";
+        if (occurrence != null) return "OCCURRENCE";
+        if (owner == null) return "AVAILABLE";
+        return owner == examiner ? "OWN_DRAFT" : "OTHER_EXAMINER";
     }
 
     List<FinalizedSummary> finalizedByCode(long tenant, String code) {
@@ -248,25 +266,14 @@ public class AssessmentService {
                 String occurrenceKind = row.getString("occurrence_kind");
                 List<Cohort> studentCohorts = cohorts.getOrDefault(studentId, List.of());
 
-                if (finalizedAt != null) {
-                    BigDecimal ownScore = owner != null && owner == examiner ? score : null;
-                    return new OfflinePackStudent(student, "FINALIZED", finalizedAt, ownScore, null, null, studentCohorts);
-                }
-                if (occurrenceKind != null) {
-                    return new OfflinePackStudent(student, "OCCURRENCE", null, null, occurrenceKind, null, studentCohorts);
-                }
-                if (owner != null && owner != examiner) {
-                    return new OfflinePackStudent(student, "OTHER_EXAMINER", null, null, null, null, studentCohorts);
-                }
-                if (owner != null) {
-                    OfflinePackDraft draft = new OfflinePackDraft(
-                        revision == null ? 0L : revision,
-                        ownDraftAnswers.getOrDefault(studentId, Map.of()),
-                        notes
-                    );
-                    return new OfflinePackStudent(student, "OWN_DRAFT", null, null, null, draft, studentCohorts);
-                }
-                return new OfflinePackStudent(student, "AVAILABLE", null, null, null, null, studentCohorts);
+                String availability = availability(examiner, owner, finalizedAt, occurrenceKind);
+                BigDecimal ownScore = "FINALIZED".equals(availability) && owner != null && owner == examiner ? score : null;
+                OfflinePackDraft draft = "OWN_DRAFT".equals(availability)
+                    ? new OfflinePackDraft(revision == null ? 0L : revision,
+                        ownDraftAnswers.getOrDefault(studentId, Map.of()), notes)
+                    : null;
+                return new OfflinePackStudent(student, availability, finalizedAt, ownScore,
+                    "OCCURRENCE".equals(availability) ? occurrenceKind : null, draft, studentCohorts);
             }).list();
 
         OffsetDateTime preparedAt = db.sql("select current_timestamp").query(OffsetDateTime.class).single();

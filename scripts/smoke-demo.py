@@ -32,13 +32,21 @@ def api(path="", method="GET", body=None, expected=200):
     return result
 
 
+def assert_availability(student_id, expected):
+    student = next(row for row in api("/1/eligible-students") if row["id"] == student_id)
+    assert student["availability"] == expected, student
+    assert student["occurrenceKind"] is None
+
+
 def check_score(student_id, options, expected_score):
     registration = f"SMOKE-{student_id}"
     path = f"/1/assessments/{student_id}"
     student = api("/1/eligible-student?" + urlencode({"registration": registration}))
     assert student["id"] == student_id
+    assert_availability(student_id, "AVAILABLE")
     api(path, expected=404)
     draft = api(path, "PUT")
+    assert_availability(student_id, "OWN_DRAFT")
     assert draft["answers"] == {} and draft["score"] is None
     api(path + "/finalization", "PUT", expected=422)
     api(path + "/answers/1", "PUT", {"optionId": 999}, expected=422)
@@ -51,6 +59,7 @@ def check_score(student_id, options, expected_score):
         api(f"{path}/answers/{position}", "PUT", {"optionId": option})
     result = api(path + "/finalization", "PUT")
     assert result["score"] == expected_score and result["finalizedAt"]
+    assert_availability(student_id, "FINALIZED")
     assert result["station"]["version"] == 1
     assert api(path + "/finalization", "PUT") == result
     api(path + "/answers/1", "PUT", {"optionId": 1}, expected=409)
