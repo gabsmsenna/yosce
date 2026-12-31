@@ -35,7 +35,7 @@ class DemoAssessmentController {
     }
 
     @GetMapping("/{station}/eligible-students")
-    List<AssessmentService.Student> eligibleStudents(@PathVariable long station) {
+    List<AssessmentService.EligibleStudent> eligibleStudents(@PathVariable long station) {
         return assessments.eligibleStudents(DEMO_TENANT, DEMO_EXAMINER, station);
     }
 

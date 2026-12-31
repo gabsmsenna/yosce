@@ -41,7 +41,7 @@ class AuthenticatedAssessmentController {
     record Identification(String code) {}
 
     @GetMapping(STATIONS + "/{station}/eligible-students")
-    List<AssessmentService.Student> eligibleStudents(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
+    List<AssessmentService.EligibleStudent> eligibleStudents(@AuthenticationPrincipal Jwt jwt, @PathVariable long tenant,
                                                       @PathVariable long station) {
         return access.within(jwt, tenant, examiner -> assessments.eligibleStudents(tenant, examiner, station));
     }

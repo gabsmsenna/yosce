@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client'
 import {
   AlertCircle,
   ArrowLeft,
-  Check,
   ChevronDown,
   ChevronRight,
   CloudCheck,
@@ -23,6 +22,8 @@ import type {
   Assessment,
   DashboardStation,
   DashboardStudent,
+  EligibleStudent,
+  OfflinePackStudent,
   OfflinePack,
   OfflineSubmissionPayload,
   Station,
@@ -80,7 +81,7 @@ import type {
   StationPackRecord,
 } from './offlineDraft'
 import Management from './Management'
-import { ExaminerDashboard, examinerSections, searchable } from './ExaminerDashboard'
+import { ExaminerDashboard, examinerSections } from './ExaminerDashboard'
 import type { ExaminerSection } from './ExaminerDashboard'
 import { ConfirmDialog } from './ConfirmDialog'
 import {
@@ -96,6 +97,7 @@ import { AppHeader, type AppMenu, type HeaderConnection, type HeaderSettings } f
 import { resolveConnectionState } from './components/ConnectionStatus'
 import { Login } from './Login'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { StationStudentList, type StudentFilter } from './StationStudentList'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -142,15 +144,25 @@ function mergeRosterWithLocal(
   localRecords: LocalAssessmentRecord[],
   serverStudents?: DashboardStudent[],
   pack?: OfflinePack,
+  eligible?: EligibleStudent[],
 ): PickerStudent[] {
   const localByStudent = new Map<number, LocalAssessmentRecord>()
   for (const record of localRecords) {
     if (record.stationId === stationId) localByStudent.set(record.studentId, record)
   }
-  const packByStudent = new Map(pack?.students.map(item => [item.student.id, item]) ?? [])
+  const entries: Pick<OfflinePackStudent, 'student' | 'availability' | 'occurrenceKind' | 'finalizedAt' | 'ownScore' | 'cohorts'>[] | undefined =
+    eligible?.map(student => ({
+      student,
+      availability: student.availability,
+      occurrenceKind: student.occurrenceKind,
+      finalizedAt: null,
+      ownScore: null,
+      cohorts: [],
+    })) ?? pack?.students
+  const entriesByStudent = new Map(entries?.map(item => [item.student.id, item]))
 
   const baseList: DashboardStudent[] = serverStudents
-    ?? pack?.students.map(item => ({
+    ?? entries?.map(item => ({
       student: item.student,
       finalizedAt: item.finalizedAt,
       ownDraft: item.availability === 'OWN_DRAFT',
@@ -161,17 +173,17 @@ function mergeRosterWithLocal(
 
   return baseList.map(item => {
     const local = localByStudent.get(item.student.id)
-    const packEntry = packByStudent.get(item.student.id)
+    const entry = entriesByStudent.get(item.student.id)
     let pickerStatus: PickerStudentStatus = 'available'
     if (local?.syncState === 'pending') {
       pickerStatus = 'pending'
     } else if (local?.syncState === 'conflict') {
       pickerStatus = 'conflict'
-    } else if (item.finalizedAt || local?.syncState === 'confirmed' || packEntry?.availability === 'FINALIZED') {
+    } else if (item.finalizedAt || local?.syncState === 'confirmed' || entry?.availability === 'FINALIZED') {
       pickerStatus = 'confirmed'
-    } else if (packEntry?.availability === 'OCCURRENCE') {
+    } else if (entry?.availability === 'OCCURRENCE') {
       pickerStatus = 'occurrence'
-    } else if (packEntry?.availability === 'OTHER_EXAMINER') {
+    } else if (entry?.availability === 'OTHER_EXAMINER') {
       pickerStatus = 'other_examiner'
     } else if (item.ownDraft || (local?.syncState === 'editing' && (local.queue.length > 0 || local.notesDirty || Object.keys(local.server.answers).length > 0))) {
       pickerStatus = 'editing'
@@ -180,7 +192,7 @@ function mergeRosterWithLocal(
       ...item,
       finalizedAt: item.finalizedAt ?? (local?.syncState === 'confirmed' ? local.server.finalizedAt : null),
       pickerStatus,
-      occurrenceKind: packEntry?.occurrenceKind ?? null,
+      occurrenceKind: entry?.occurrenceKind ?? null,
     }
   })
 }
@@ -214,9 +226,10 @@ function AssessmentApp({
     !initialRecord && offlineSession?.pack ? offlineSession.pack.pack.station : undefined,
   )
   const [selection, setSelection] = useState<{ student: Student; code?: string }>()
-  const [eligible, setEligible] = useState<Student[] | undefined>(() =>
-    !initialRecord && offlineSession?.pack ? offlineSession.pack.pack.students.map(s => s.student) : undefined,
-  )
+  const [eligible, setEligible] = useState<EligibleStudent[]>()
+  const [loadingEligible, setLoadingEligible] = useState(false)
+  const [eligibleReload, setEligibleReload] = useState(0)
+  const [statusFilter, setStatusFilter] = useState<StudentFilter>('Todos')
   const [studentFilter, setStudentFilter] = useState('')
   const [registration, setRegistration] = useState('')
   const [assessment, setAssessment] = useState<Assessment | undefined>(() =>
@@ -620,7 +633,6 @@ function AssessmentApp({
       setConfirming(false)
       if (stationPack && stationPack.pack.station.id === stationId) {
         setStation(stationPack.pack.station)
-        setEligible(stationPack.pack.students.map(s => s.student))
       }
       history.replaceState(null, '', tenant ? `?instituicao=${tenant}&estacao=${stationId}` : '/')
     })
@@ -643,7 +655,6 @@ function AssessmentApp({
         setDashboard(await request<DashboardStation[]>('/dashboard'))
       } else if (stationPack && stationPack.pack.station.id === stationId) {
         setStation(stationPack.pack.station)
-        setEligible(stationPack.pack.students.map(s => s.student))
         setRoster(mergeRosterWithLocal(stationId, updated, undefined, stationPack.pack))
       }
       history.replaceState(null, '', tenant ? `?instituicao=${tenant}` : '/')
@@ -664,9 +675,36 @@ function AssessmentApp({
     })
   }
 
+  const selectionStationId = assessment ? undefined : station?.id
+
+  useEffect(() => {
+    if (!connected || selectionStationId === undefined) {
+      setLoadingEligible(false)
+      return
+    }
+    let ignored = false
+    setLoadingEligible(true)
+    setEligible(undefined)
+    void request<EligibleStudent[]>('/' + selectionStationId + '/eligible-students')
+      .then(students => {
+        if (!ignored) setEligible(students)
+      })
+      .catch(failure => {
+        if (ignored) return
+        setError(failure instanceof Error ? failure.message : 'Não foi possível carregar os estudantes.')
+        if (failure instanceof HttpError && failure.status === 401) onSessionEnded?.(failure.message)
+      })
+      .finally(() => {
+        if (!ignored) setLoadingEligible(false)
+      })
+    return () => { ignored = true }
+  }, [connected, selectionStationId, eligibleReload, request])
+
   function loadEligible(item: Station) {
     setStation(item)
     setEligible(undefined)
+    setEligibleReload(value => value + 1)
+    setStatusFilter('Todos')
     setStudentFilter('')
     setSelection(undefined)
     void run('Carregando estudantes…', async () => {
@@ -683,11 +721,9 @@ function AssessmentApp({
           setExpired(cachedLease.until <= Date.now())
         }
         setStationPack(cachedPack)
-        setEligible(cachedPack.pack.students.map(s => s.student))
         await refreshLocalRecords()
         return
       }
-      setEligible(await request<Student[]>('/' + item.id + '/eligible-students'))
       if (item.status === 'OPEN') {
         await prepareStationOffline(item.id)
       }
@@ -764,7 +800,8 @@ function AssessmentApp({
       await showAssessment(
         await request<Assessment>(
           assessmentPath(station.id, selection.student.id),
-          'PUT',
+          !selection.code && stationRoster?.some(item =>
+            item.student.id === selection.student.id && item.pickerStatus === 'confirmed') ? 'GET' : 'PUT',
           selection.code ? { code: selection.code } : undefined,
         ),
       )
@@ -833,7 +870,6 @@ function AssessmentApp({
       setSaveFailed(false)
       setError('')
       setStation(currentStation)
-      setEligible(stationPack.pack.students.map(s => s.student))
       setSelection(undefined)
       setStudentFilter('')
       return
@@ -1043,30 +1079,12 @@ function AssessmentApp({
   const showLocalDraftWarning = !connected || conflict || expired || Boolean(syncError) || (apiUnavailable && remaining > 0)
   const awaitingAnswerConfirmation = pending === savingAnswer ||
     (!showLocalDraftWarning && (syncing || remaining > 0))
-  const filter = searchable(studentFilter.trim())
-
-  const stationRoster = station
-    ? mergeRosterWithLocal(
-        station.id,
-        localRecords,
-        dashboard?.find(d => d.station.id === station.id)?.students,
-        stationPack?.pack.station.id === station.id ? stationPack.pack : undefined,
-      )
-    : []
-  const filteredStationRoster = stationRoster.length > 0
-    ? stationRoster.filter(item =>
-        searchable(item.student.name).includes(filter) || searchable(item.student.registration).includes(filter),
-      )
-    : eligible?.filter(
-        student => searchable(student.name).includes(filter) || searchable(student.registration).includes(filter),
-      ).map<PickerStudent>(student => ({
-        student,
-        finalizedAt: null,
-        ownDraft: false,
-        ownScore: null,
-        cohorts: [],
-        pickerStatus: 'available',
-      }))
+  const pickerPack = !connected && station && stationPack?.pack.station.id === station.id
+    ? stationPack.pack
+    : undefined
+  const stationRoster = station && (connected ? eligible !== undefined : pickerPack)
+    ? mergeRosterWithLocal(station.id, localRecords, undefined, pickerPack, connected ? eligible : undefined)
+    : undefined
 
   const serverUnavailable = apiUnavailable || saveFailed || Boolean((syncError || drainError) && !conflict)
   const connectionState = resolveConnectionState({
@@ -1303,7 +1321,7 @@ function AssessmentApp({
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-5">
-                {!filteredStationRoster && busy && (
+                {!stationRoster && (busy || loadingEligible) && (
                   <div className="space-y-2.5" aria-hidden="true">
                     <Skeleton className="h-11 w-full" />
                     <Skeleton className="h-16 w-full" />
@@ -1311,7 +1329,7 @@ function AssessmentApp({
                   </div>
                 )}
 
-                {filteredStationRoster && (stationRoster.length > 0 || (eligible && eligible.length > 0)) && (
+                {stationRoster && stationRoster.length > 0 && (
                   <div className="space-y-3">
                     <div className="space-y-2">
                       <Label htmlFor="student-filter">Filtrar por nome ou matrícula</Label>
@@ -1334,84 +1352,32 @@ function AssessmentApp({
                       </div>
                     </div>
 
-                    <ul
-                      className="max-h-80 overflow-y-auto rounded-lg border border-border divide-y divide-border"
-                      aria-label="Estudantes elegíveis"
-                    >
-                      {filteredStationRoster.map(item => {
-                        const selected = selection?.student.id === item.student.id
-                        const unavailableOffline = item.pickerStatus === 'other_examiner' || item.pickerStatus === 'occurrence' ||
-                          (!connected && item.pickerStatus === 'confirmed')
-                        const statusLabel = selected
-                          ? 'Selecionado'
-                          : item.pickerStatus === 'pending'
-                            ? 'Pendente de envio'
-                            : item.pickerStatus === 'conflict'
-                              ? 'Conflito'
-                              : item.pickerStatus === 'confirmed'
-                                ? 'Confirmada'
-                                : item.pickerStatus === 'editing'
-                                  ? 'Em edição'
-                                  : item.pickerStatus === 'other_examiner'
-                                    ? 'Outro avaliador'
-                                    : item.pickerStatus === 'occurrence'
-                                      ? (item.occurrenceKind === 'CANCELLED' ? 'Cancelado' : 'Ausente')
-                                      : 'Selecionar'
-                        const badgeVariant = selected
-                          ? 'default'
-                          : item.pickerStatus === 'pending' || item.pickerStatus === 'editing'
-                            ? 'warning'
-                            : item.pickerStatus === 'conflict'
-                              ? 'destructive'
-                              : item.pickerStatus === 'confirmed'
-                                ? 'success'
-                                : 'outline'
-                        return (
-                          <li key={item.student.id}>
-                            <button
-                              type="button"
-                              disabled={busy || unavailableOffline}
-                              aria-pressed={selected}
-                              onClick={() => {
-                                setSelection({ student: item.student })
-                                setError('')
-                              }}
-                              className={cn(
-                                'flex w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
-                                selected ? 'bg-accent text-accent-foreground' : 'bg-card hover:bg-accent/50',
-                              )}
-                            >
-                              <div className="min-w-0 space-y-0.5">
-                                <div className="truncate text-sm font-medium text-foreground">{item.student.name}</div>
-                                <div className="text-xs text-muted-foreground">
-                                  Matrícula {item.student.registration}
-                                </div>
-                              </div>
-                              <Badge variant={badgeVariant}>
-                                {selected && <Check className="size-3" />}
-                                {statusLabel}
-                              </Badge>
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-
-                    {filteredStationRoster.length === 0 && (
-                      <p className="text-sm text-muted-foreground" role="status">
-                        Nenhum estudante corresponde ao filtro.
-                      </p>
-                    )}
+                    <StationStudentList
+                      students={stationRoster}
+                      query={studentFilter}
+                      filter={statusFilter}
+                      connected={connected}
+                      busy={busy}
+                      selectedId={selection?.student.id}
+                      onFilter={value => {
+                        setStatusFilter(value)
+                        setSelection(undefined)
+                      }}
+                      onSelect={item => {
+                        setSelection({ student: item.student })
+                        setError('')
+                      }}
+                    />
                   </div>
                 )}
 
-                {eligible?.length === 0 && (
+                {stationRoster?.length === 0 && (
                   <p className="text-sm text-muted-foreground" role="status">
                     Nenhum estudante elegível nesta estação.
                   </p>
                 )}
 
-                {!eligible && !busy && (
+                {!stationRoster && !busy && !loadingEligible && (
                   <Button variant="outline" onClick={() => loadEligible(station)}>
                     <RefreshCw />
                     Tentar carregar a lista

@@ -1159,13 +1159,13 @@ paths:
       - demo: []
       responses:
         '200':
-          description: Identificação mínima para seleção do estudante.
+          description: Identificação e status da avaliação na estação.
           content:
             application/json:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/Student'
+                  $ref: '#/components/schemas/EligibleStudent'
         '404':
           description: Instituição ou estação indisponível
         '409':
@@ -1180,13 +1180,13 @@ paths:
       - bearer: []
       responses:
         '200':
-          description: Identificação mínima para seleção do estudante.
+          description: Identificação e status da avaliação na estação.
           content:
             application/json:
               schema:
                 type: array
                 items:
-                  $ref: '#/components/schemas/Student'
+                  $ref: '#/components/schemas/EligibleStudent'
         '404':
           description: Instituição ou estação indisponível
         '409':
@@ -1921,6 +1921,19 @@ components:
           type: string
         name:
           type: string
+    EligibleStudent:
+      allOf:
+      - $ref: '#/components/schemas/Student'
+      - type: object
+        required: [availability, occurrenceKind]
+        properties:
+          availability:
+            type: string
+            enum: [AVAILABLE, OWN_DRAFT, OTHER_EXAMINER, FINALIZED, OCCURRENCE]
+          occurrenceKind:
+            type: string
+            nullable: true
+            enum: [ABSENT, CANCELLED, null]
     Option:
       type: object
       required:

@@ -144,7 +144,7 @@ def main():
         visitor.request(station_path + "/eligible-student", "POST", identification, expected=404)
         matched, _ = evaluator.request(station_path + "/eligible-student", "POST", identification)
         assert matched["id"] == student["id"] and matched["name"] == edited_name
-        assert evaluator.request(station_path + "/eligible-students")[0] == [matched]
+        assert evaluator.request(station_path + "/eligible-students")[0] == [dict(matched, availability="AVAILABLE", occurrenceKind=None)]
         path = f"{station_path}/assessments/{student['id']}"
         evaluator.request(path, "PUT", identification)
         evaluator.request(path + "/answers/1", "PUT", {"optionId": 2})

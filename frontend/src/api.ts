@@ -97,6 +97,8 @@ export type OfflinePackStudent = {
   cohorts: Cohort[]
 }
 
+export type EligibleStudent = Student & Pick<OfflinePackStudent, 'availability' | 'occurrenceKind'>
+
 export type OfflinePack = {
   station: Station
   criteria: Assessment['criteria']
